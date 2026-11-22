@@ -11,7 +11,7 @@ export function renderNotification(job: { restaurant?: RestaurantIdentity; event
   const titles: Record<ReservationEvent, string> = {
     created: 'Reservation request received', confirmed: 'Reservation confirmed', rescheduled: 'Reservation change requested', updated: 'Reservation details updated',
     cancelled: 'Reservation cancelled', reminder: 'Upcoming reservation reminder', recovered: 'Your secure reservation link',
-    seated: 'Guest seated', completed: 'Visit completed', 'no-show': 'Reservation marked no-show',
+    seated: statusLabel('seated', reservation.name), completed: 'Visit completed', 'no-show': 'Reservation marked no-show',
   };
   if (job.event === 'created' && reservation.status === 'confirmed') titles.created = 'Reservation confirmed';
   if (job.event === 'rescheduled' && reservation.status === 'confirmed') titles.rescheduled = 'Reservation change confirmed';

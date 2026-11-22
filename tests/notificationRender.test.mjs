@@ -37,3 +37,9 @@ test('updated mail transport serializes a bounded SMTP message without network d
   assert.deepEqual(result.envelope.to, ['guest@example.invalid']); assert.match(result.message.toString(), /Message-ID: <synthetic@example.invalid>/); assert.match(result.message.toString(), /Request saved/);
   transport.close();
 });
+test('arrival emails to the business name the guest who is here in the subject', () => {
+  const job = { event: 'seated', recipient: 'restaurant', reservationId: 'synthetic', encryptedToken: encryptToken('synthetic-token'), restaurant: { ...defaultRestaurant, name: 'Test Restaurant' }, reservation: { name: 'Jane Doe', email: 'guest@example.invalid', phone: '6505550100', date: '2026-11-15', time: '7:00 PM', guests: 2, status: 'seated', restaurantTimezone: 'America/Los_Angeles' } };
+  const message = renderNotification(job);
+  assert.equal(message.subject, 'Jane Doe Here — Test Restaurant'); assert.ok(!/seated/i.test(message.subject));
+  assert.equal(renderNotification({ ...job, reservation: { ...job.reservation, name: '  ' } }).subject, 'Guest Here — Test Restaurant');
+});
