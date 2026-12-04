@@ -45,6 +45,7 @@ test('the webhook requires Telegram’s secret and never returns staff data to o
   const { POST } = load('../src/app/api/telegram/webhook/route.ts', {
     'node:crypto': { createHash, timingSafeEqual },
     '@/lib/notify/staffCommands': { staffCommand, staffCommandReply: async () => 'sample digest' },
+    '@/lib/closing/telegramReport': { reportInput: () => null },
     '@/lib/notify/telegram': { telegramCaptureMode: () => false },
     '@/lib/reservations/http': { privateJson: (body, status = 200) => ({ body, status }) },
   }, { TELEGRAM_WEBHOOK_SECRET: secret, TELEGRAM_ADMIN_CHAT_ID: chatId });
