@@ -1,6 +1,7 @@
 import 'server-only';
 import { after } from 'next/server';
-import { displayTime } from '../reservations/availability';
+import { displayTime, timeMinutes } from '../reservations/availability';
+import type { ServiceReservation } from '../reservations/service';
 import type { WorkShift } from '../work/model';
 import { escapeHtml } from '../formatting/html';
 import type { cateringInput } from '../catering/input';
@@ -53,6 +54,27 @@ export function formatShiftAlert(shift: Pick<WorkShift, 'shift' | 'open'>, minut
     `Hey team! ${name} starts at ${displayTime(shift.open)} (in ${minutesUntil} min).`,
     'Please check the Work board and get your station ready.',
   ].join('\n') + adminLink('/admin/work');
+}
+
+type DigestBooking = Pick<ServiceReservation, 'time' | 'name' | 'guests' | 'status'>;
+
+export function formatTodayBookings(date: string, bookings: DigestBooking[]): string {
+  const booked = bookings.filter(({ status }) => status !== 'cancelled' && status !== 'no-show')
+    .sort((a, b) => (timeMinutes(a.time) ?? 1440) - (timeMinutes(b.time) ?? 1440) || a.name.localeCompare(b.name));
+  const title = `<b>Today’s reservations · ${escapeHtml(date)}</b>`;
+  const link = adminLink('/admin/reservation');
+  if (!booked.length) return [title, 'No reservations on the books.'].join('\n') + link;
+
+  const covers = booked.reduce((sum, booking) => sum + booking.guests, 0);
+  const listed = booked.slice(0, 20);
+  const rows = listed.map(({ time, name, guests, status }) => {
+    const minutes = timeMinutes(time);
+    const label = status === 'needs-review' ? 'needs review' : status;
+    return `${minutes === null ? 'Time needs review' : displayTime(minutes)} · ${escapeHtml(name.replace(/\s+/g, ' ').slice(0, 100))} · ${guests || '—'} · ${escapeHtml(label)}`;
+  });
+  return [title, `${booked.length} bookings · ${covers} guests`, ...rows,
+    booked.length > listed.length && `+${booked.length - listed.length} more in Bookings`,
+  ].filter(Boolean).join('\n') + link;
 }
 
 let warnedMissingConfig = false;

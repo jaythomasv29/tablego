@@ -4,6 +4,7 @@ import { getServerDatabase } from '../serverFirebase';
 import { restaurantClock } from '../reservations/availability';
 import { getWorkBoard } from '../work/repository';
 import { dueShiftReminders, shiftReminderMinutes } from './shiftTiming';
+import { loadTodayBookings } from './todayBookings';
 import { formatShiftAlert, sendAdminAlert, telegramCaptureMode } from './telegram';
 
 export async function processShiftReminders(now: Date, preview: boolean) {
@@ -16,8 +17,16 @@ export async function processShiftReminders(now: Date, preview: boolean) {
 
   const db = getServerDatabase();
   const outcomes = [];
+  const digests = new Map<string, string>();
   for (const { date, shift, minutesUntil } of reminders) {
     const ref = db.doc(`telegramShiftReminders/${date}-${shift.id}`);
+    const previous = (await ref.get()).data();
+    if (previous?.sentAt || previous?.leaseUntil > Date.now()) continue;
+    let digest = digests.get(date);
+    if (!digest) {
+      digest = await loadTodayBookings(date, day.timezone);
+      digests.set(date, digest);
+    }
     const leaseId = randomUUID();
     const leased = await db.runTransaction(async tx => {
       const previous = (await tx.get(ref)).data();
@@ -28,7 +37,7 @@ export async function processShiftReminders(now: Date, preview: boolean) {
     });
     if (!leased) continue;
 
-    const sent = await sendAdminAlert(formatShiftAlert(shift, minutesUntil));
+    const sent = await sendAdminAlert(`${formatShiftAlert(shift, minutesUntil)}\n\n${digest}`);
     await db.runTransaction(async tx => {
       if ((await tx.get(ref)).data()?.leaseId !== leaseId) return;
       if (sent) tx.set(ref, { sentAt: new Date() });

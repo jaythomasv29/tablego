@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      send_today:
+        description: Send today’s real reservations to the staff group
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -14,10 +19,11 @@ jobs:
     env:
       TELEGRAM_SHIFT_CRON_SECRET: ${{ secrets.TELEGRAM_SHIFT_CRON_SECRET }}
       PREVIEW: ${{ github.event_name == 'workflow_dispatch' && '?preview=1' || '' }}
+      METHOD: ${{ inputs.send_today && 'POST' || 'GET' }}
     steps:
       - name: Check Thaiphoon shift reminders
         run: |
           test -n "$TELEGRAM_SHIFT_CRON_SECRET"
-          curl --silent --show-error --fail --max-time 60 --output /dev/null \
+          curl --silent --show-error --fail --max-time 60 --output /dev/null --request "$METHOD" \
             --header "Authorization: Bearer $TELEGRAM_SHIFT_CRON_SECRET" \
             "https://tablego.vercel.app/api/notifications/telegram-shifts$PREVIEW"
