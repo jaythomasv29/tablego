@@ -34,7 +34,7 @@ export async function POST(request: Request) {
   try {
     const { today, day } = await getWorkBoard();
     const digest = await loadTodayBookings(today, day.timezone);
-    const sent = await sendAdminAlert(`<b>Live preview · No action needed</b>\n\n${digest}`);
+    const sent = await sendAdminAlert(digest);
     return privateJson({ sent, date: today }, sent ? 200 : 502);
   } catch (error) {
     console.error('Unable to send the Telegram reservation preview.');
