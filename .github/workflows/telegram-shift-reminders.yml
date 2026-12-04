@@ -1,0 +1,23 @@
+name: Telegram shift reminders
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check-shifts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      TELEGRAM_SHIFT_CRON_SECRET: ${{ secrets.TELEGRAM_SHIFT_CRON_SECRET }}
+      PREVIEW: ${{ github.event_name == 'workflow_dispatch' && '?preview=1' || '' }}
+    steps:
+      - name: Check Thaiphoon shift reminders
+        run: |
+          test -n "$TELEGRAM_SHIFT_CRON_SECRET"
+          curl --silent --show-error --fail --max-time 60 --output /dev/null \
+            --header "Authorization: Bearer $TELEGRAM_SHIFT_CRON_SECRET" \
+            "https://tablego.vercel.app/api/notifications/telegram-shifts$PREVIEW"

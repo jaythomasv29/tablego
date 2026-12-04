@@ -80,3 +80,5 @@ npm-debug.log*
 .next-staging-audit/
 .vercel
 .env*
+
+!.env.example

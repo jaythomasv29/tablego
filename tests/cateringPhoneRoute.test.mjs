@@ -15,7 +15,7 @@ const inquiry = { name: 'Synthetic Catering', email: 'catering@example.invalid',
 class ReservationError extends Error { constructor(message, status = 400) { super(message); this.status = status; } }
 
 function handler() {
-  const module = { exports: {} }, records = new Map(), delivered = [];
+  const module = { exports: {} }, records = new Map(), delivered = [], alerts = [];
   let databaseCalls = 0, sequence = 0;
   const ref = path => ({ path, id: path.split('/').at(-1), collection: name => ({ doc: id => ref(`${path}/${name}/${id}`) }) });
   const db = {
@@ -28,12 +28,13 @@ function handler() {
     '@/lib/auth/signedToken': { verifySignedToken: (token, kind) => verifySignedToken(token, kind, secret) },
     '@/lib/auth/rateLimit': { rateLimit: async () => null },
     '@/lib/catering/input': { cateringInput },
+    '@/lib/notify/telegram': { formatCateringAlert: request => request, scheduleAdminAlert: format => alerts.push(format()) },
     '@/lib/reservations/background': { scheduleDelivery: event => delivered.push(event) },
     '@/lib/reservations/http': { ReservationError, privateJson: data => ({ status: 200, data }), reservationError: error => ({ status: error.status || 503, data: { error: error.message } }) },
   };
   const require = createRequire(filename);
   runInNewContext(compiled, { module, exports: module.exports, process: { env: { TABLEGO_ENVIRONMENT: 'staging' } }, require: name => imports[name] || require(name) });
-  return { records, delivered, calls: () => databaseCalls, post: (proof, formData = inquiry, key = randomUUID(), foreignOrigin = false) => module.exports.POST({ proof, foreignOrigin, headers: new Headers({ 'Idempotency-Key': key }), json: async () => ({ formData }) }) };
+  return { records, delivered, alerts, calls: () => databaseCalls, post: (proof, formData = inquiry, key = randomUUID(), foreignOrigin = false) => module.exports.POST({ proof, foreignOrigin, headers: new Headers({ 'Idempotency-Key': key }), json: async () => ({ formData }) }) };
 }
 
 test('catering rejects absent, forged, expired, wrong-kind and different-phone proofs before saving', async () => {
@@ -46,6 +47,7 @@ test('catering rejects absent, forged, expired, wrong-kind and different-phone p
     assert.equal(route.calls(), 0);
     assert.equal(route.records.size, 0);
     assert.equal(route.delivered.length, 0);
+    assert.equal(route.alerts.length, 0);
   }
 });
 
@@ -62,6 +64,8 @@ test('matching server proof saves a normalized verified lead and keeps submissio
   const retry = await route.post(proof.token, { ...inquiry, phone: '+1 650-555-0100' }, key);
   assert.equal(retry.status, 200);
   assert.equal(retry.data.cateringId, first.data.cateringId);
+  assert.equal(route.alerts.length, 1);
+  assert.equal(route.alerts[0].cateringId, first.data.cateringId);
   assert.equal([...route.records.keys()].filter(key => /^catering\/[^/]+$/.test(key)).length, 1);
   assert.equal([...route.records.keys()].filter(key => key.startsWith('notificationOutbox/')).length, 2);
 });

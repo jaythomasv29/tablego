@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { validMutationOrigin, readCookie } from '@/lib/auth/admin';
 import { verifySignedToken } from '@/lib/auth/signedToken';
 import { rateLimit } from '@/lib/auth/rateLimit';
+import { formatReservationAlert, scheduleAdminAlert } from '@/lib/notify/telegram';
 import { bookingInput } from '@/lib/reservations/input';
 import { createReservation } from '@/lib/reservations/repository';
 import { privateJson, ReservationError, reservationError } from '@/lib/reservations/http';
@@ -20,6 +21,8 @@ export async function POST(request: Request) {
     if (limited) return limited;
     // Older external clients remain compatible; retry protection requires a stable key.
     const key = request.headers.get('idempotency-key') || body.idempotencyKey || randomUUID();
-    return privateJson(await createReservation(input, verified, body.smsOptIn === true, key));
+    const result = await createReservation(input, verified, body.smsOptIn === true, key);
+    if (!result.repeated) scheduleAdminAlert(() => formatReservationAlert(result.reservationDetails));
+    return privateJson(result);
   } catch (error) { return reservationError(error); }
 }
