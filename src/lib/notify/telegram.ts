@@ -10,7 +10,7 @@ import type { BookingInput } from '../reservations/input';
 type ReservationAlert = Pick<BookingInput, 'name' | 'phone' | 'guests' | 'date' | 'time' | 'comments'> & { reservationId?: string; timezone?: string };
 type CateringAlert = Pick<ReturnType<typeof cateringInput>, 'name' | 'phone' | 'partySize' | 'date' | 'time' | 'specialRequests'> & { cateringId?: string };
 
-function adminLink(path: string): string {
+export function adminLink(path: string): string {
   const base = process.env.NEXT_PUBLIC_BASE_URL;
   if (!base) return '';
   try {
@@ -58,10 +58,10 @@ export function formatShiftAlert(shift: Pick<WorkShift, 'shift' | 'open'>, minut
 
 type DigestBooking = Pick<ServiceReservation, 'time' | 'name' | 'guests' | 'status'>;
 
-export function formatTodayBookings(date: string, bookings: DigestBooking[]): string {
+export function formatTodayBookings(date: string, bookings: DigestBooking[], heading = 'Today’s reservations'): string {
   const booked = bookings.filter(({ status }) => status !== 'cancelled' && status !== 'no-show')
     .sort((a, b) => (timeMinutes(a.time) ?? 1440) - (timeMinutes(b.time) ?? 1440) || a.name.localeCompare(b.name));
-  const title = `<b>Today’s reservations · ${escapeHtml(date)}</b>`;
+  const title = `<b>${escapeHtml(heading)} · ${escapeHtml(date)}</b>`;
   const link = adminLink('/admin/reservation');
   if (!booked.length) return [title, 'No reservations on the books.'].join('\n') + link;
 
