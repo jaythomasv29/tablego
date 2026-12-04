@@ -5,8 +5,7 @@ import { escapeHtml } from '../formatting/html';
 type Shift = 'lunch' | 'dinner';
 export type CrewUpdate = { shift: Shift; names: string[] | 'scheduled'; messageId: number; date: Date };
 
-function scheduledCrew(date: string) {
-  const weekday = new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }).toLowerCase();
+function scheduledCrew(weekday: string) {
   try {
     const schedule = JSON.parse(process.env.TELEGRAM_FRONT_SCHEDULE || '{}');
     const day = schedule.week?.[weekday];
@@ -37,7 +36,8 @@ export function parseCrewUpdate(value: string, messageId: unknown, sentAt: unkno
 }
 
 export async function staffCrewReply(date: string, update?: CrewUpdate): Promise<string> {
-  const scheduled = scheduledCrew(date);
+  const weekday = new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  const scheduled = scheduledCrew(weekday.slice(0, 3).toLowerCase());
   const db = getServerDatabase();
   const day = db.doc(`telegramShiftCrew/${date}`);
   if (update) {
@@ -57,7 +57,7 @@ export async function staffCrewReply(date: string, update?: CrewUpdate): Promise
     return Array.isArray(names) && names.length ? names.map(escapeHtml).join(', ') : 'Nobody recorded yet';
   };
   return [
-    `<b>Who worked today? · ${date}</b>`,
+    `<b>Who worked today? · ${weekday}, ${date}</b>`,
     `Lunch planned: ${scheduled.lunch.map(escapeHtml).join(', ') || 'None on the schedule'}`,
     `Lunch recorded: ${list('lunch')}`,
     `Dinner planned: ${scheduled.dinner.map(escapeHtml).join(', ') || 'None on the schedule'}`,
