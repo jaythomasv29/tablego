@@ -10,7 +10,9 @@ export type TipSource = SquareTipReport & {
   version: string;
 };
 
-export type CapturedTipReport = TipSource & {
+export type ManualTipSource = Pick<TipSource, 'date' | 'shift' | 'tipsCents' | 'serviceChargesCents'> & { entryMode: 'manual' };
+
+export type CapturedTipReport = (TipSource | ManualTipSource) & {
   crew: string[];
   thirdPartyCents: number;
   recordedAt: string;

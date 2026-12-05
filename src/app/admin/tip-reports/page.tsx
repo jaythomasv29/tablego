@@ -9,7 +9,7 @@ import { formatReadableDatePST } from '@/utils/dateUtils';
 
 type TipReportData = { today: string; date: string; sources: TipSource[]; reports: CapturedTipReport[] };
 
-function Amounts({ report }: { report: TipSource & { thirdPartyCents?: number } }) {
+function Amounts({ report }: { report: TipSource | CapturedTipReport }) {
   return (
     <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <div className="rounded-lg border bg-background p-3">
@@ -22,7 +22,7 @@ function Amounts({ report }: { report: TipSource & { thirdPartyCents?: number } 
       </div>
       <div className="rounded-lg border bg-background p-3">
         <dt className="text-sm text-muted-foreground">Third-party tips</dt>
-        <dd className="mt-1 font-semibold tabular-nums">{report.thirdPartyCents === undefined ? 'Awaiting confirmation' : formatTipMoney(report.thirdPartyCents)}</dd>
+        <dd className="mt-1 font-semibold tabular-nums">{'thirdPartyCents' in report ? formatTipMoney(report.thirdPartyCents) : 'Awaiting confirmation'}</dd>
       </div>
     </dl>
   );
@@ -103,7 +103,7 @@ export default function TipReportsPage() {
         {loadError ? <p role="alert" className="text-sm text-destructive">{loadError}</p> : !data ? <p role="status">Loading tip reports…</p> : (
           <section aria-labelledby="shift-tip-reports" className="space-y-3">
             <h2 id="shift-tip-reports" className="text-lg font-semibold">{formatReadableDatePST(data.date)}</h2>
-            {!data.sources.length && !data.reports.length && <p className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">No Square reports imported for this date.</p>}
+            {!data.sources.length && !data.reports.length && <p className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">No tip reports for this date. Start one with /tips in Telegram.</p>}
             {(['lunch', 'dinner'] as const).map(shift => {
               const saved = data.reports.find(report => report.shift === shift);
               const source = saved || data.sources.find(report => report.shift === shift);
@@ -113,7 +113,7 @@ export default function TipReportsPage() {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h3 className="font-semibold capitalize">{shift}</h3>
-                      <p className="text-sm text-muted-foreground">{source.period.startTime} – {source.period.endTime} {source.period.timezone}</p>
+                      <p className="text-sm text-muted-foreground">{'period' in source ? `${source.period.startTime} – ${source.period.endTime} ${source.period.timezone}` : 'Entered in Telegram'}</p>
                     </div>
                     <span className="rounded-md border bg-background px-2 py-1 text-xs font-medium">{saved ? 'Saved · Allocations pending' : 'Awaiting Telegram confirmation'}</span>
                   </div>
@@ -127,7 +127,7 @@ export default function TipReportsPage() {
         )}
 
         <section aria-labelledby="import-square-title" className="rounded-xl border bg-card p-4 sm:p-5">
-          <h2 id="import-square-title" className="flex items-center gap-2 text-lg font-semibold"><FileText aria-hidden="true" className="h-5 w-5" />Import a Square report</h2>
+          <h2 id="import-square-title" className="flex items-center gap-2 text-lg font-semibold"><FileText aria-hidden="true" className="h-5 w-5" />Import a Square report <span className="text-sm font-normal text-muted-foreground">(optional)</span></h2>
           <form onSubmit={importReport} className="mt-4 space-y-3">
             <label htmlFor="square-report-text" className="block text-sm font-medium">Square shift report text</label>
             <p id="square-report-help" className="text-sm text-muted-foreground">Copy the report from the Square email. Include the report date, time window, and SALES section. Import lunch and dinner separately.</p>

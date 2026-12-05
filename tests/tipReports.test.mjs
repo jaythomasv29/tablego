@@ -40,12 +40,11 @@ test('third-party tip and crew inputs preserve cents and reject invalid entries'
   assert.equal(tipCrewNames('Alex, alex'), null);
 });
 
-test('a Telegram tip report only saves after confirmation and keeps allocations unset', async () => {
+async function tipConversation(source) {
   const { readFileSync } = await import('node:fs');
   const { runInNewContext } = await import('node:vm');
   const { default: ts } = await import('typescript');
   const model = await import('../src/lib/closing/tipReportModel.ts');
-  const source = { ...square('2:22 PM', '9:13 PM'), date: '2026-12-04', shift: 'dinner', version: 'v1' };
   const records = new Map([
     ['square', source],
     ['telegramShiftCrew/2026-12-04', { dinner: { names: ['Alex', 'Sam'] } }],
@@ -70,7 +69,8 @@ test('a Telegram tip report only saves after confirmation and keeps allocations 
     './tipReportRepository': {
       squareSourceRef: () => doc('square'),
       capturedTipRef: () => doc('saved'),
-      tipReportsForDate: async () => ({ sources: [source], reports: [] }),
+      tipReportsForDate: async () => ({ sources: source ? [source] : [], reports: records.has('saved') ? [records.get('saved')] : [] }),
+      tipShifts: ['lunch', 'dinner'],
     },
     './tipReportModel': model,
   };
@@ -83,6 +83,12 @@ test('a Telegram tip report only saves after confirmation and keeps allocations 
     start, text, parentPrompt, actor: '123', messageId: ++messageId, sentAt: Math.floor(Date.now() / 1000),
   });
 
+  return { reply, records };
+}
+
+test('an imported tip report only saves after confirmation and keeps allocations unset', async () => {
+  const source = { ...square('2:22 PM', '9:13 PM'), date: '2026-12-04', shift: 'dinner', version: 'v1' };
+  const { reply, records } = await tipConversation(source);
   let result = await reply('', '', true);
   assert.match(result.text, /Recognized dinner/);
   result = await reply('y', result.text);
@@ -100,4 +106,34 @@ test('a Telegram tip report only saves after confirmation and keeps allocations 
   assert.equal(saved.thirdPartyCents, 1201);
   assert.equal(saved.serviceChargesCents, 3000);
   assert.equal(saved.allocations, undefined);
+});
+
+test('staff can enter the entire tip report in Telegram without an imported Square report', async () => {
+  const { reply, records } = await tipConversation();
+  let result = await reply('', '', true);
+  assert.match(result.text, /2026-12-04.*Which shift/);
+  result = await reply('dinner', result.text);
+  assert.match(result.text, /dinner on 2026-12-04/);
+  result = await reply('y', result.text);
+  assert.match(result.text, /Alex, Sam/);
+  result = await reply('y', result.text);
+  assert.match(result.text, /Square show for tips/);
+  result = await reply('119.35', result.text);
+  assert.match(result.text, /service charges/);
+  result = await reply('44.05', result.text);
+  assert.match(result.text, /third-party tips/);
+  result = await reply('0', result.text);
+  assert.match(result.text, /Square tips: \$119\.35/);
+  assert.equal(records.has('saved'), false);
+  result = await reply('y', result.text);
+  assert.match(result.text, /Saved dinner/);
+  const saved = records.get('saved');
+  assert.deepEqual(Array.from(saved.crew), ['Alex', 'Sam']);
+  assert.equal(saved.entryMode, 'manual');
+  assert.equal(saved.tipsCents, 11935);
+  assert.equal(saved.serviceChargesCents, 4405);
+  assert.equal(saved.thirdPartyCents, 0);
+  assert.equal(saved.period, undefined);
+  assert.equal(saved.allocations, undefined);
+  assert.match((await reply('dinner', '', true)).text, /already recorded/);
 });
