@@ -1,36 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseSquareSalesReport } from '../src/lib/closing/squareReport.ts';
-import { parseTipMoney, recognizeSquareShift, squareBusinessDate, tipCrewNames } from '../src/lib/closing/tipReportModel.ts';
-
-const shifts = [
-  { shift: 'lunch', open: 660, close: 870 },
-  { shift: 'dinner', open: 960, close: 1260 },
-];
-function square(from, to) {
-  return parseSquareSalesReport(`Sales Report
-Reported on Dec 04, 2026 9:14 PM PST
-Dec 04, 2026 ${from} - ${to}
-SALES
-Gross Sales $1,010.00
-Service Charges $30.00
-Net Sales $1,000.00
-Tips $120.01
-Total $1,200.00`);
-}
-
-test('recognizes lunch and dinner from the sales period rather than the sent time', () => {
-  assert.equal(recognizeSquareShift(square('12:00 AM', '2:39 PM'), shifts), 'lunch');
-  assert.equal(recognizeSquareShift(square('2:22 PM', '9:13 PM'), shifts), 'dinner');
-  assert.equal(squareBusinessDate('Dec 04, 2026'), '2026-12-04');
-  assert.equal(squareBusinessDate('Feb 30, 2026'), null);
-});
-
-test('refuses to apply an all-day report or one outside service hours to a shift', () => {
-  assert.equal(recognizeSquareShift(square('12:00 AM', '9:13 PM'), shifts), null);
-  assert.equal(recognizeSquareShift(square('3:00 PM', '3:15 PM'), shifts), null);
-  assert.equal(recognizeSquareShift(square('12:00 AM', '2:39 PM'), [shifts[1]]), null);
-});
+import { parseTipMoney, tipCrewNames } from '../src/lib/closing/tipReportModel.ts';
 
 test('third-party tip and crew inputs preserve cents and reject invalid entries', () => {
   assert.equal(parseTipMoney('$12.01'), 1201);
@@ -40,14 +10,13 @@ test('third-party tip and crew inputs preserve cents and reject invalid entries'
   assert.equal(tipCrewNames('Alex, alex'), null);
 });
 
-async function tipConversation(source) {
+async function tipConversation({ today = '2026-12-04', scheduled = ['lunch', 'dinner'] } = {}) {
   const { readFileSync } = await import('node:fs');
   const { runInNewContext } = await import('node:vm');
   const { default: ts } = await import('typescript');
   const model = await import('../src/lib/closing/tipReportModel.ts');
   const records = new Map([
-    ['square', source],
-    ['telegramShiftCrew/2026-12-04', { dinner: { names: ['Alex', 'Sam'] } }],
+    [`telegramShiftCrew/${today}`, { dinner: { names: ['Alex', 'Sam'] } }],
   ]);
   const doc = path => ({ path, get: async () => ({ data: () => records.get(path), exists: records.has(path) }) });
   const db = {
@@ -64,12 +33,17 @@ async function tipConversation(source) {
   const imports = {
     'server-only': {},
     '../serverFirebase': { getServerDatabase: () => db },
-    '../reservations/availability': { restaurantClock: () => ({ date: '2026-12-04' }), validDate: () => true },
+    '../reservations/availability': { restaurantClock: () => ({ date: today }), validDate: () => true },
+    '../work/repository': {
+      getWorkBoard: async date => {
+        assert.equal(date, today);
+        return { day: { shifts: scheduled.map(shift => ({ shift })) } };
+      },
+    },
     '../reservations/policy': { businessTimezone: () => 'America/Los_Angeles' },
     './tipReportRepository': {
-      squareSourceRef: () => doc('square'),
-      capturedTipRef: () => doc('saved'),
-      tipReportsForDate: async () => ({ sources: source ? [source] : [], reports: records.has('saved') ? [records.get('saved')] : [] }),
+      capturedTipRef: (date, shift) => doc(`tipReports/${date}-${shift}`),
+      tipReportsForDate: async date => Array.from(records).filter(([path]) => path.startsWith(`tipReports/${date}-`)).map(([, value]) => value),
       tipShifts: ['lunch', 'dinner'],
     },
     './tipReportModel': model,
@@ -86,29 +60,7 @@ async function tipConversation(source) {
   return { reply, records };
 }
 
-test('an imported tip report only saves after confirmation and keeps allocations unset', async () => {
-  const source = { ...square('2:22 PM', '9:13 PM'), date: '2026-12-04', shift: 'dinner', version: 'v1' };
-  const { reply, records } = await tipConversation(source);
-  let result = await reply('', '', true);
-  assert.match(result.text, /Recognized dinner/);
-  result = await reply('y', result.text);
-  assert.match(result.text, /Alex, Sam/);
-  result = await reply('Alex, Taylor', result.text);
-  assert.match(result.text, /Service charges: \$30\.00/);
-  result = await reply('y', result.text);
-  result = await reply('12.01', result.text);
-  assert.match(result.text, /Third-party tips: \$12\.01/);
-  assert.equal(records.has('saved'), false);
-  result = await reply('y', result.text);
-  assert.match(result.text, /Saved dinner/);
-  const saved = records.get('saved');
-  assert.deepEqual(Array.from(saved.crew), ['Alex', 'Taylor']);
-  assert.equal(saved.thirdPartyCents, 1201);
-  assert.equal(saved.serviceChargesCents, 3000);
-  assert.equal(saved.allocations, undefined);
-});
-
-test('staff can enter the entire tip report in Telegram without an imported Square report', async () => {
+test('staff can enter the entire tip report in Telegram', async () => {
   const { reply, records } = await tipConversation();
   let result = await reply('', '', true);
   assert.match(result.text, /2026-12-04.*Which shift/);
@@ -124,10 +76,10 @@ test('staff can enter the entire tip report in Telegram without an imported Squa
   assert.match(result.text, /third-party tips/);
   result = await reply('0', result.text);
   assert.match(result.text, /Square tips: \$119\.35/);
-  assert.equal(records.has('saved'), false);
+  assert.equal(records.has('tipReports/2026-12-04-dinner'), false);
   result = await reply('y', result.text);
   assert.match(result.text, /Saved dinner/);
-  const saved = records.get('saved');
+  const saved = records.get('tipReports/2026-12-04-dinner');
   assert.deepEqual(Array.from(saved.crew), ['Alex', 'Sam']);
   assert.equal(saved.entryMode, 'manual');
   assert.equal(saved.tipsCents, 11935);
@@ -136,4 +88,27 @@ test('staff can enter the entire tip report in Telegram without an imported Squa
   assert.equal(saved.period, undefined);
   assert.equal(saved.allocations, undefined);
   assert.match((await reply('dinner', '', true)).text, /already recorded/);
+});
+
+test('a dinner-only Sunday goes straight to dinner confirmation', async () => {
+  const { reply } = await tipConversation({ today: '2026-12-06', scheduled: ['dinner'] });
+  const result = await reply('', '', true);
+  assert.match(result.text, /Is this for dinner on 2026-12-06/);
+  assert.equal(result.prompt, true);
+  assert.match((await reply('y', result.text)).text, /crew from \/crew/);
+});
+
+test('a closure offers an explicit shift override', async () => {
+  const { reply } = await tipConversation({ scheduled: [] });
+  const result = await reply('', '', true);
+  assert.match(result.text, /No shift is scheduled/);
+  assert.match((await reply('dinner', '', true)).text, /Is this for dinner/);
+});
+
+test('saved shifts are skipped so the next scheduled shift is suggested', async () => {
+  const { reply, records } = await tipConversation();
+  records.set('tipReports/2026-12-04-lunch', { shift: 'lunch' });
+  assert.match((await reply('', '', true)).text, /Is this for dinner/);
+  records.set('tipReports/2026-12-04-dinner', { shift: 'dinner' });
+  assert.match((await reply('', '', true)).text, /All scheduled shifts are already recorded/);
 });
