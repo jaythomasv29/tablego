@@ -5,22 +5,27 @@ import { restaurantClock, validDate } from '../reservations/availability';
 import { businessTimezone } from '../reservations/policy';
 import { getWorkBoard } from '../work/repository';
 import { capturedTipRef, tipReportsForDate, tipShifts } from './tipReportRepository';
-import { formatTipMoney, parseTipMoney, tipCrewNames, type ManualTipSource, type TipShift, type TipSource } from './tipReportModel';
-import type { reportInput } from './telegramReport';
+import { drawerCountCents, drawerCountPrompt, drawerTargetCents, parseDrawerCount } from './cashDrawer';
+import { formatTipMoney, parseTipMoney, tipCrewNames, tipReportRevision, type CapturedTipReport, type DrawerClosing, type ManualTipSource, type TipShift, type TipSource } from './tipReportModel';
+import type { CaptureMode, reportInput } from './telegramReport';
 
-export const tipsHeading = 'Tip report';
 
 type TipsInput = NonNullable<ReturnType<typeof reportInput>>;
 type ManualDraft = Omit<ManualTipSource, 'tipsCents' | 'serviceChargesCents'> & Partial<Pick<ManualTipSource, 'tipsCents' | 'serviceChargesCents'>>;
 type ShiftDraft = {
   source: ManualDraft;
   crew: string[];
-  step: 'shift' | 'crew' | 'square-tips' | 'service-charges' | 'third-party' | 'save';
+  step: 'shift' | 'reuse-tips' | 'crew' | 'square-tips' | 'service-charges' | 'third-party' | 'drawer' | 'count' | 'save';
   thirdPartyCents?: number;
+  crewConfirmedAt?: string;
+  existingRecordedAt?: string;
+  existingLedgerRevision?: number;
+  drawerAtTarget?: boolean;
+  drawerCount?: number[];
 };
 type Draft = ShiftDraft | { step: 'choose-shift'; date: string; choices: TipShift[] };
 type LegacyDraft = Omit<ShiftDraft, 'step' | 'source'> & { step: ShiftDraft['step'] | 'amounts'; source: TipSource };
-type Session = { draft: Draft | LegacyDraft | null; prompt: string; messageId: number; expiresAt: number };
+type Session = { mode?: CaptureMode; draft: Draft | LegacyDraft | null; prompt: string; messageId: number; expiresAt: number };
 
 function isImportedDraft(draft: ShiftDraft | LegacyDraft): draft is LegacyDraft {
   return 'period' in draft.source;
@@ -34,12 +39,27 @@ function manualSource(date: string, shift: TipShift): ManualDraft {
   return { date, shift, entryMode: 'manual' };
 }
 
+function tipDetails({ source, crew, thirdPartyCents }: ShiftDraft): string {
+  return `Crew: ${crew.join(', ')}\nSquare tips: ${formatTipMoney(source.tipsCents!)}\nService charges: ${formatTipMoney(source.serviceChargesCents!)}\nThird-party tips: ${formatTipMoney(thirdPartyCents!)}`;
+}
+
+function drawerDetails(draft: ShiftDraft): string {
+  if (!draft.drawerCount) return '';
+  const counted = drawerCountCents(draft.drawerCount);
+  const difference = counted - drawerTargetCents;
+  const result = difference === 0 ? 'at target' : `${formatTipMoney(Math.abs(difference))} ${difference < 0 ? 'short' : 'over'}`;
+  const mismatch = (difference === 0) !== draft.drawerAtTarget ? ' The count differs from your first drawer answer.' : '';
+  return `\nDrawer: ${formatTipMoney(counted)} counted · ${result}.${mismatch}`;
+}
+
 function prompt(draft: Draft): string {
   if (draft.step === 'choose-shift') return `${draft.date} · Which shift are you closing? Reply ${draft.choices.join(' or ')}.`;
   const { source, crew, step } = draft;
   switch (step) {
     case 'shift':
       return `Is this for ${source.shift} on ${source.date}? Reply y or n.`;
+    case 'reuse-tips':
+      return `Tips are already saved for this shift. Use these entries for closing?\n${tipDetails(draft)}\nReply y to continue or n to stop.`;
     case 'crew':
       return crew.length
         ? `Confirmed front-of-house crew from /crew: ${crew.join(', ')}. Reply y to use this crew, or enter the full crew separated by commas.`
@@ -50,23 +70,36 @@ function prompt(draft: Draft): string {
       return 'How much did Square show for service charges? Enter a dollar amount or 0.';
     case 'third-party':
       return 'Enter the third-party tips for this shift. Enter 0 if there were none.';
+    case 'drawer':
+      return 'Is the cash drawer at $200? Reply y or n.';
+    case 'count':
+      return drawerCountPrompt;
     case 'save':
-      return `Save ${source.shift} · ${source.date}?\nCrew: ${crew.join(', ')}\nSquare tips: ${formatTipMoney(source.tipsCents!)}\nService charges: ${formatTipMoney(source.serviceChargesCents!)}\nThird-party tips: ${formatTipMoney(draft.thirdPartyCents!)}\nReply y to save to TableGo or n to discard.`;
+      return `Save ${source.shift} · ${source.date}?\n${tipDetails(draft)}${drawerDetails(draft)}\nReply y to save to TableGo or n to discard.`;
   }
 }
 
-async function loadShiftDraft(tx: Transaction, date: string, shift: TipShift): Promise<ShiftDraft | null> {
+async function loadShiftDraft(tx: Transaction, date: string, shift: TipShift, mode: CaptureMode): Promise<ShiftDraft | null> {
   const [saved, roster] = await Promise.all([
     tx.get(capturedTipRef(date, shift)),
     tx.get(getServerDatabase().doc(`telegramShiftCrew/${date}`)),
   ]);
-  if (saved.exists) return null;
+  const existing = saved.data() as CapturedTipReport | undefined;
+  if (existing) {
+    if (mode === 'tips' || existing.closing) return null;
+    return {
+      source: { ...manualSource(date, shift), tipsCents: existing.tipsCents, serviceChargesCents: existing.serviceChargesCents },
+      crew: existing.crew, thirdPartyCents: existing.thirdPartyCents, existingRecordedAt: existing.recordedAt, existingLedgerRevision: tipReportRevision(existing), step: 'shift',
+    };
+  }
   const names: unknown = roster.data()?.[shift]?.names;
   const crew = Array.isArray(names) && names.every(name => typeof name === 'string') ? tipCrewNames(names.join(',')) || [] : [];
   return { source: manualSource(date, shift), crew, step: 'shift' };
 }
 
-const alreadySaved = 'That shift is already recorded in TableGo → Tip Reports.';
+function isComplete(report: CapturedTipReport, mode: CaptureMode): boolean {
+  return mode === 'tips' || Boolean(report.closing);
+}
 
 export async function telegramTipsReply(input: TipsInput) {
   const db = getServerDatabase();
@@ -74,13 +107,17 @@ export async function telegramTipsReply(input: TipsInput) {
   if (input.sentAt < Math.floor(now / 1000) - 900) return null;
   const session = db.doc(`telegramTipsSessions/${input.actor}`);
   const expiresAt = now + 60 * 60 * 1000;
+  const { mode } = input;
+  const command = mode === 'closing' ? '/closing' : '/tips';
+  const alreadySaved = mode === 'closing' ? 'Closing is already recorded for that shift in TableGo → Tip Reports.' :
+    'That shift’s tips are already recorded in TableGo → Tip Reports.';
 
   if (input.start) {
     const [first, second, ...rest] = input.text.trim().toLowerCase().split(/\s+/);
     let shift = tipShift(first);
     const selectedDate = shift ? second : first;
     if (rest.length || (!shift && second) || (selectedDate && !validDate(selectedDate))) {
-      return { text: 'Use /tips for today, /tips dinner for a specific shift, or /tips dinner YYYY-MM-DD for a past shift.', prompt: false };
+      return { text: `Use ${command} for today, ${command} dinner for a specific shift, or ${command} dinner YYYY-MM-DD for a past shift.`, prompt: false };
     }
     const timezone = businessTimezone((await db.doc('settings/general').get()).data());
     const today = restaurantClock(timezone, new Date(input.sentAt * 1000)).date;
@@ -92,19 +129,20 @@ export async function telegramTipsReply(input: TipsInput) {
       const [{ day }, reports] = await Promise.all([getWorkBoard(date), tipReportsForDate(date)]);
       const scheduled = tipShifts.filter(candidate => day.shifts.some(period => period.shift === candidate));
       if (!scheduled.length) {
-        return { text: `No shift is scheduled for ${date}. To record an unscheduled shift, use /tips lunch ${date} or /tips dinner ${date}.`, prompt: false };
+        return { text: `No shift is scheduled for ${date}. To record an unscheduled shift, use ${command} lunch ${date} or ${command} dinner ${date}.`, prompt: false };
       }
-      choices = scheduled.filter(candidate => !reports.some(report => report.shift === candidate));
-      if (!choices.length) return { text: 'All scheduled shifts are already recorded in TableGo → Tip Reports.', prompt: false };
+      choices = scheduled.filter(candidate => !reports.some(report => report.shift === candidate && isComplete(report, mode)));
+      if (!choices.length) return { text: mode === 'closing' ? 'All scheduled shifts are already closed in TableGo → Tip Reports.' :
+        'All scheduled shifts are already recorded in TableGo → Tip Reports.', prompt: false };
       if (choices.length === 1) shift = choices[0];
     }
 
     return db.runTransaction(async tx => {
       if (((await tx.get(session)).data()?.messageId || 0) >= input.messageId) return null;
-      const draft: Draft | null = shift ? await loadShiftDraft(tx, date, shift) : { step: 'choose-shift', date, choices };
+      const draft: Draft | null = shift ? await loadShiftDraft(tx, date, shift, mode) : { step: 'choose-shift', date, choices };
       if (!draft) return { text: alreadySaved, prompt: false };
       const text = prompt(draft);
-      tx.set(session, { draft, prompt: text, messageId: input.messageId, expiresAt } satisfies Session);
+      tx.set(session, { mode, draft, prompt: text, messageId: input.messageId, expiresAt } satisfies Session);
       return { text, prompt: true };
     });
   }
@@ -115,18 +153,20 @@ export async function telegramTipsReply(input: TipsInput) {
     const previous = (await tx.get(session)).data() as Session | undefined;
     if ((previous?.messageId || 0) >= input.messageId) return null;
     const draft = previous?.draft;
-    if (!draft || previous.expiresAt <= now) return { text: 'Start a new tip report with /tips.', prompt: false };
+    if (!draft || previous.expiresAt <= now || (previous.mode ?? 'tips') !== mode) {
+      return { text: `Start a new report with ${command}.`, prompt: false };
+    }
     if (previous.prompt !== input.parentPrompt) return { text: previous.prompt, prompt: true };
     const reply = (next: Draft | null, text: string) => {
-      tx.set(session, { draft: next, prompt: text, messageId: input.messageId, expiresAt } satisfies Session);
+      tx.set(session, { mode, draft: next, prompt: text, messageId: input.messageId, expiresAt } satisfies Session);
       return { text, prompt: Boolean(next) };
     };
     const go = (next: Draft) => reply(next, prompt(next));
-    if (/^\/?cancel$/i.test(answer)) return reply(null, 'Tip report cancelled.');
+    if (/^\/?cancel$/i.test(answer)) return reply(null, mode === 'closing' ? 'Closing report cancelled.' : 'Tip report cancelled.');
     if (draft.step === 'choose-shift') {
       const selected = tipShift(answer.toLowerCase());
       if (!selected || !draft.choices.includes(selected)) return go(draft);
-      const next = await loadShiftDraft(tx, draft.date, selected);
+      const next = await loadShiftDraft(tx, draft.date, selected, mode);
       return next ? go(next) : reply(null, alreadySaved);
     }
 
@@ -137,10 +177,13 @@ export async function telegramTipsReply(input: TipsInput) {
     switch (draft.step) {
       case 'shift':
         if (no) return go({ step: 'choose-shift', date: source.date, choices: [...tipShifts] });
-        return go(yes ? { ...draft, step: 'crew' } : draft);
+        return go(yes ? { ...draft, step: draft.existingRecordedAt ? 'reuse-tips' : 'crew' } : draft);
+      case 'reuse-tips':
+        if (no) return reply(null, 'Closing report discarded. Your saved tips are still in TableGo.');
+        return go(yes ? { ...draft, step: 'drawer' } : draft);
       case 'crew': {
         const crew = yes ? draft.crew : no ? null : tipCrewNames(answer);
-        return go(crew?.length ? { ...draft, crew, step: 'square-tips' } : draft);
+        return go(crew?.length ? { ...draft, crew, crewConfirmedAt: new Date(input.sentAt * 1000).toISOString(), step: 'square-tips' } : draft);
       }
       case 'square-tips':
       case 'service-charges': {
@@ -152,20 +195,42 @@ export async function telegramTipsReply(input: TipsInput) {
       }
       case 'third-party': {
         const cents = parseTipMoney(answer);
-        return go(cents === null ? draft : { ...draft, thirdPartyCents: cents, step: 'save' });
+        return go(cents === null ? draft : { ...draft, thirdPartyCents: cents, step: mode === 'closing' ? 'drawer' : 'save' });
+      }
+      case 'drawer':
+        return go(yes || no ? { ...draft, drawerAtTarget: yes, step: 'count' } : draft);
+      case 'count': {
+        const count = parseDrawerCount(answer);
+        return go(count ? { ...draft, drawerCount: count, step: 'save' } : draft);
       }
       case 'save': {
-        if (no) return reply(null, 'Tip report discarded.');
+        if (no) return reply(null, mode === 'closing' ? 'Closing report discarded.' : 'Tip report discarded.');
         if (!yes) return go(draft);
-        const { crew, thirdPartyCents } = draft;
+        const { crew, thirdPartyCents, drawerCount, drawerAtTarget } = draft;
         const { tipsCents, serviceChargesCents } = source;
-        if (tipsCents === undefined || serviceChargesCents === undefined || thirdPartyCents === undefined) {
-          return reply(null, 'The amounts are incomplete. Start again with /tips.');
+        if (tipsCents === undefined || serviceChargesCents === undefined || thirdPartyCents === undefined ||
+            (mode === 'closing' && (!drawerCount || drawerAtTarget === undefined))) {
+          return reply(null, `The report is incomplete. Start again with ${command}.`);
         }
         const record = capturedTipRef(source.date, source.shift);
-        if ((await tx.get(record)).exists) return reply(null, alreadySaved);
-        tx.create(record, { ...source, tipsCents, serviceChargesCents, crew, thirdPartyCents, recordedAt: new Date(now).toISOString() });
-        return reply(null, `Saved ${source.shift} · ${source.date} to TableGo → Tip Reports.`);
+        const current = (await tx.get(record)).data() as CapturedTipReport | undefined;
+        const recordedAt = new Date(now).toISOString();
+        const closing: DrawerClosing | undefined = mode === 'closing' && drawerCount && drawerAtTarget !== undefined ?
+          { atTarget: drawerAtTarget, countedCents: drawerCountCents(drawerCount), targetCents: drawerTargetCents, count: drawerCount, recordedAt } : undefined;
+        if (current) {
+          if (isComplete(current, mode)) return reply(null, alreadySaved);
+          if (!closing || current.recordedAt !== draft.existingRecordedAt || tipReportRevision(current) !== (draft.existingLedgerRevision ?? 0)) {
+            return reply(null, 'Tips were saved for this shift in another session. Start /closing again to review them.');
+          }
+          tx.update(record, { closing });
+        } else {
+          if (draft.existingRecordedAt) return reply(null, 'The saved tips changed. Start again with /closing.');
+          const telegramAt = new Date(input.sentAt * 1000).toISOString();
+          const crewEntries = crew.map(name => ({ name, addedAt: draft.crewConfirmedAt ?? telegramAt, source: 'telegram' }));
+          tx.create(record, { ...source, tipsCents, serviceChargesCents, crew, crewEntries, thirdPartyCents, recordedAt, telegramAt, ...(closing ? { closing } : {}) });
+        }
+        const label = closing ? 'Closing report' : 'Tip report';
+        return reply(null, `Saved ${source.shift} · ${source.date} to TableGo → Tip Reports. ${label} complete.`);
       }
     }
   });

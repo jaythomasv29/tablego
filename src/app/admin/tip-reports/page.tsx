@@ -1,102 +1,165 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Banknote, CalendarDays } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Banknote } from 'lucide-react';
 import AdminLayout from '@/components/AdminLayout';
 import { Button } from '@/components/ui/button';
-import { formatTipMoney, type CapturedTipReport } from '@/lib/closing/tipReportModel';
-import { formatReadableDatePST } from '@/utils/dateUtils';
+import { tipReportRevision, type CapturedTipReport } from '@/lib/closing/tipReportModel';
+import { filterTipReports, payPeriodFor, shiftTipDate, tipStaffKey, tipWeekdays, type TipDateRange, type TipShiftSchedule } from '@/lib/closing/tipPeriods';
+import TipLedger from './TipLedger';
+import useTipAmountSaves, { tipShiftKey } from './useTipAmountSaves';
 
-type TipReportData = { today: string; date: string; reports: CapturedTipReport[] };
-
-function Amounts({ report }: { report: CapturedTipReport }) {
-  return (
-    <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <div className="rounded-lg border bg-background p-3">
-        <dt className="text-sm text-muted-foreground">Square tips</dt>
-        <dd className="mt-1 font-semibold tabular-nums">{formatTipMoney(report.tipsCents)}</dd>
-      </div>
-      <div className="rounded-lg border bg-background p-3">
-        <dt className="text-sm text-muted-foreground">Service charges</dt>
-        <dd className="mt-1 font-semibold tabular-nums">{formatTipMoney(report.serviceChargesCents)}</dd>
-      </div>
-      <div className="rounded-lg border bg-background p-3">
-        <dt className="text-sm text-muted-foreground">Third-party tips</dt>
-        <dd className="mt-1 font-semibold tabular-nums">{formatTipMoney(report.thirdPartyCents)}</dd>
-      </div>
-    </dl>
-  );
-}
+type TipReportData = { range: TipDateRange; reports: CapturedTipReport[]; timezone: string; crew: string[]; schedule: TipShiftSchedule };
+const inputClass = 'block min-h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring';
 
 export default function TipReportsPage() {
-  const [date, setDate] = useState('');
+  const [range, setRange] = useState<TipDateRange | null>(null);
+  const [draft, setDraft] = useState<Partial<TipDateRange>>({});
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<TipReportData | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [rangeError, setRangeError] = useState('');
+  const [staffName, setStaffName] = useState('');
+  const [weekday, setWeekday] = useState('');
+  const [needsReview, setNeedsReview] = useState(false);
+  const latestEdits = useRef(new Map<string, CapturedTipReport>());
+  const amounts = useTipAmountSaves(updateReports);
+  const unsettled = Object.entries(amounts.saves);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoadError('');
     setData(null);
-    const query = date ? `?date=${encodeURIComponent(date)}` : '';
+    const query = range ? `?${new URLSearchParams(range)}` : '';
     fetch(`/api/staff/tip-reports${query}`, { signal: controller.signal })
       .then(async response => {
-        const result = await response.json();
+        const result = await response.json() as TipReportData & { error?: string };
         if (!response.ok) throw new Error(result.error || 'Could not load tip reports.');
-        if (!controller.signal.aborted) setData(result);
+        if (!controller.signal.aborted) setData({
+          ...result,
+          reports: result.reports.map(report => {
+            const edited = latestEdits.current.get(tipShiftKey(report));
+            return edited && tipReportRevision(edited) > tipReportRevision(report) ? edited : report;
+          }),
+        });
       })
       .catch(error => {
         if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Could not load tip reports.');
       });
     return () => controller.abort();
-  }, [date, revision]);
+  }, [range, revision]);
 
-  const selectedDate = date || data?.date || '';
+  const active = data?.range ?? range;
+  const start = draft.start ?? active?.start ?? '';
+  const end = draft.end ?? active?.end ?? '';
+  const staff = tipStaffKey(staffName);
+  const people = new Map((data?.crew ?? []).map(name => [tipStaffKey(name), name]));
+  for (const report of data?.reports ?? []) {
+    for (const name of report.crew) people.set(tipStaffKey(name), name);
+  }
+  if (staff && !people.has(staff)) people.set(staff, staffName);
+  const staffOptions = Array.from(people).sort((a, b) => a[1].localeCompare(b[1]));
+  const filtered = filterTipReports(data?.reports ?? [], staff, weekday)
+    .sort((a, b) => a.date.localeCompare(b.date) || Number(a.shift === 'dinner') - Number(b.shift === 'dinner'));
+
+  function choose(next: TipDateRange | null) {
+    setRange(next);
+    setDraft({});
+    setRangeError('');
+    if (!next && !range) setRevision(value => value + 1);
+  }
+
+  function applyRange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!start || !end || start > end) {
+      setRangeError('Choose an end date on or after the start date.');
+      return;
+    }
+    choose({ start, end });
+  }
+
+  function updateReports(updated: CapturedTipReport[]) {
+    const updates = new Map(updated.map(report => [tipShiftKey(report), report]));
+    updates.forEach((report, key) => latestEdits.current.set(key, report));
+    setData(current => current ? {
+      ...current,
+      reports: current.reports.map(item => updates.get(tipShiftKey(item)) ?? item),
+    } : current);
+  }
+
   return (
     <AdminLayout>
-      <main className="mx-auto max-w-5xl space-y-6 p-4 sm:p-8">
-        <header className="space-y-3">
-          <div className="flex items-center gap-3">
-            <Banknote aria-hidden="true" className="h-7 w-7 shrink-0 text-primary" />
-            <h1 className="text-3xl font-semibold tracking-tight">Tip reports</h1>
-          </div>
-          <p className="text-sm text-muted-foreground">Review saved shift amounts and front-of-house crews. To enter a new report, send /tips in Telegram.</p>
+      <main className="mx-auto min-w-0 max-w-screen-2xl space-y-4 p-3 sm:p-5">
+        <header>
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Banknote aria-hidden="true" className="size-6 shrink-0 text-primary" />Tip reports</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Review tips for payroll. Staff log shifts in Telegram with /tips, /closing, or /report.</p>
         </header>
 
-        <section aria-label="Choose report date" className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4">
-          <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
-            <span className="flex items-center gap-2"><CalendarDays aria-hidden="true" className="h-4 w-4" />Restaurant date</span>
-            <input type="date" aria-label="Restaurant date" value={selectedDate} max={data?.today}
-              onChange={event => setDate(event.target.value)}
-              className="min-h-11 max-w-full rounded-md border bg-background px-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" />
-          </label>
-          <Button type="button" variant="outline" className="min-h-11" onClick={() => { setDate(''); setRevision(value => value + 1); }}>Today</Button>
-          <Button type="button" variant="outline" className="min-h-11" onClick={() => setRevision(value => value + 1)}>Refresh</Button>
+        <section aria-label="Pay period and filters" className="space-y-2 rounded-lg border bg-card p-3">
+          <div className="flex flex-wrap gap-1.5">
+            <Button type="button" size="sm" variant="outline" disabled={!active} onClick={() => active && choose(payPeriodFor(shiftTipDate(active.start, -1)))}>Previous period</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => choose(null)}>Current period</Button>
+            <Button type="button" size="sm" variant="outline" disabled={!active} onClick={() => active && choose(payPeriodFor(shiftTipDate(active.end, 1)))}>Next period</Button>
+            <Button type="button" size="sm" variant="outline" disabled={!active} onClick={() => active && choose(payPeriodFor(active.start, 'first'))}>1–15</Button>
+            <Button type="button" size="sm" variant="outline" disabled={!active} onClick={() => active && choose(payPeriodFor(active.start, 'second'))}>16–month end</Button>
+          </div>
+          <div className="flex flex-wrap items-end gap-2 lg:gap-4">
+            <form onSubmit={applyRange} className="flex flex-wrap items-end gap-2">
+              <label className="min-w-0 space-y-1 text-xs font-medium">
+                <span>Start date</span>
+                <input type="date" required value={start} onChange={event => setDraft(value => ({ ...value, start: event.target.value }))} className={inputClass} />
+              </label>
+              <label className="min-w-0 space-y-1 text-xs font-medium">
+                <span>End date</span>
+                <input type="date" required value={end} onChange={event => setDraft(value => ({ ...value, end: event.target.value }))} className={inputClass} />
+              </label>
+              <Button type="submit" size="sm" className="min-h-10">Apply range</Button>
+            </form>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="space-y-1 text-xs font-medium">
+                <span>FOH staff</span>
+                <select value={staff} onChange={event => setStaffName(people.get(event.target.value) ?? '')} className={inputClass}>
+                  <option value="">All staff</option>
+                  {staffOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1 text-xs font-medium">
+                <span>Day of week</span>
+                <select value={weekday} onChange={event => setWeekday(event.target.value)} className={inputClass}>
+                  <option value="">All days</option>
+                  {tipWeekdays.map(day => <option key={day}>{day}</option>)}
+                </select>
+              </label>
+              <Button type="button" size="sm" variant={needsReview ? 'default' : 'outline'} className="min-h-10"
+                aria-pressed={needsReview} onClick={() => setNeedsReview(value => !value)}>Needs review</Button>
+              <Button type="button" size="sm" variant="outline" className="min-h-10" onClick={() => setRevision(value => value + 1)}>Refresh</Button>
+            </div>
+          </div>
+          {rangeError && <p role="alert" className="text-sm text-destructive">{rangeError}</p>}
+          {data && <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-live="polite">
+            <span className="font-medium">Viewing</span>
+            <span className="rounded bg-muted px-2 py-1">{data.range.start} to {data.range.end}</span>
+            <span className={`rounded px-2 py-1 ${staff ? 'bg-primary/15 font-semibold' : 'bg-muted'}`}>FOH · {staffName || 'All staff'}</span>
+            <span className={`rounded px-2 py-1 ${weekday ? 'bg-primary/15 font-semibold' : 'bg-muted'}`}>Day · {weekday || 'All days'}</span>
+            {needsReview && <span className="rounded bg-primary/15 px-2 py-1 font-semibold">Missing reports and unsplit shifts</span>}
+            {(staff || weekday || needsReview) && <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs"
+              onClick={() => { setStaffName(''); setWeekday(''); setNeedsReview(false); }}>Clear filters</Button>}
+          </div>}
         </section>
 
+        <p role="status" className="sr-only">{unsettled.some(([, save]) => save.saving) ? 'Saving amounts…' : ''}</p>
+        {unsettled.filter(([, save]) => save.error).map(([key, save]) => <div key={key} className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 p-2 text-sm">
+          <p role="alert"><strong className="capitalize">{save.report.date} {save.report.shift}</strong> · {save.error}</p>
+          {save.conflict ? <Button type="button" size="sm" variant="outline" onClick={() => {
+            amounts.discard(key);
+            setRevision(value => value + 1);
+          }}>Discard edit and reload</Button> : <Button type="button" size="sm" variant="outline" onClick={() => amounts.retry(key)}>Retry save</Button>}
+        </div>)}
         {loadError ? <p role="alert" className="text-sm text-destructive">{loadError}</p> : !data ? <p role="status">Loading tip reports…</p> : (
-          <section aria-labelledby="shift-tip-reports" className="space-y-3">
-            <h2 id="shift-tip-reports" className="text-lg font-semibold">{formatReadableDatePST(data.date)}</h2>
-            {!data.reports.length && <p className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">No tip reports for this date. Start one with /tips in Telegram.</p>}
-            {data.reports.map(report => (
-              <article className="space-y-4 rounded-xl border bg-card p-4 sm:p-5" key={report.shift}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-semibold capitalize">{report.shift}</h3>
-                    <p className="text-sm text-muted-foreground">{'period' in report ? `${report.period.startTime} – ${report.period.endTime} ${report.period.timezone}` : 'Entered in Telegram'}</p>
-                  </div>
-                  <span className="rounded-md border bg-background px-2 py-1 text-xs font-medium">Saved · Allocations pending</span>
-                </div>
-                <Amounts report={report} />
-                <div>
-                  <p className="text-sm font-medium">Confirmed crew</p>
-                  <p className="mt-1 break-words text-sm">{report.crew.join(', ')}</p>
-                </div>
-              </article>
-            ))}
-          </section>
+          <TipLedger key={`${data.range.start}-${data.range.end}-${staff}-${weekday}-${needsReview}`} reports={filtered} range={data.range} timezone={data.timezone}
+            schedule={data.schedule} amounts={amounts} people={staffOptions.map(([, name]) => name)}
+            staff={staff} staffName={staffName} weekday={weekday} needsReview={needsReview} onUpdated={updateReports} />
         )}
-
       </main>
     </AdminLayout>
   );

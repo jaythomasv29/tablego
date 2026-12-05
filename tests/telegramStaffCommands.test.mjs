@@ -60,3 +60,17 @@ test('the webhook requires Telegram’s secret and never returns staff data to o
   assert.equal(body.chat_id, chatId);
   assert.equal(body.text, 'sample digest');
 });
+
+test('report and closing share the closing conversation while tips stays a shortcut', () => {
+  const { reportInput } = load('../src/lib/closing/telegramReport.ts', {});
+  const read = (text, reply_to_message, id = -1234) => reportInput({
+    message: { text, from: { id: 1, is_bot: false }, chat: { id, type: 'group' }, date, message_id: 42, reply_to_message },
+  }, chatId);
+  assert.equal(read('/closing dinner').mode, 'closing');
+  assert.deepEqual(JSON.parse(JSON.stringify(read('/report dinner'))), JSON.parse(JSON.stringify(read('/closing dinner'))));
+  assert.equal(read('/tips').mode, 'tips');
+  assert.equal(read('/report dinner', undefined, -1235), null);
+  const reply = read('y', { from: { username: 'thaiphoon_restaurant_bot', is_bot: true }, text: 'Closing report\nConfirm?' });
+  assert.equal(reply.mode, 'closing');
+  assert.equal(reply.parentPrompt, 'Confirm?');
+});

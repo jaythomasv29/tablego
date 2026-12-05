@@ -23,6 +23,7 @@ body:has([data-admin-console]) :is(.admin-scroll,[data-slot='dialog-content'],[d
   box-shadow:0 1px 2px #0000000a;
   transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;
 }
+body:has([data-admin-console]) .admin-scroll input[data-tip-amount] { font-size:inherit; }
 body:has([data-admin-console]) :is(.admin-scroll,[data-slot='dialog-content']) textarea { min-height:112px; resize:vertical; }
 body:has([data-admin-console]) :is(.admin-scroll,[data-slot='dialog-content']) :is(input,textarea)::placeholder { color:var(--admin-quiet); opacity:1; }
 body:has([data-admin-console]) :is(.admin-scroll,[data-slot='dialog-content'],[data-slot='sheet-content']) :is(input,select,textarea):focus-visible {

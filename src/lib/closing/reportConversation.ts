@@ -1,3 +1,5 @@
+import { drawerCountCents as totalDrawerCents, drawerCountPrompt, drawerTargetCents, parseDrawerCount } from './cashDrawer.ts';
+
 export type ReportShift = 'lunch' | 'dinner';
 export type MockSquareReport = {
   date: string;
@@ -8,11 +10,6 @@ export type MockSquareReport = {
   serviceChargesCents: number;
 };
 
-const denominations = [
-  ['100', 10000], ['50', 5000], ['20', 2000], ['10', 1000], ['5', 500], ['2', 200], ['1', 100], ['1c', 100], ['.50', 50],
-  ['.25', 25], ['.10', 10], ['.05', 5], ['.01', 1],
-] as const;
-const targetDrawerCents = 20000;
 const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
 
 export type ReportDraft = {
@@ -41,18 +38,6 @@ function parseMoney(value: string): number | null {
   return match ? Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0')) : null;
 }
 
-function parseCount(value: string): number[] | null {
-  const counts = new Map<string, number>();
-  for (const entry of value.split(/\s+/)) {
-    const match = /^(\d+(?:\.\d{2})?|\.\d{2}|1c)=(\d{1,4})$/.exec(entry);
-    if (!match) return null;
-    const key = match[1].replace(/^0\./, '.');
-    if (counts.has(key) || !denominations.some(([name]) => name === key)) return null;
-    counts.set(key, Number(match[2]));
-  }
-  return denominations.map(([key]) => counts.get(key) ?? 0);
-}
-
 function crewNames(text: string): string[] | null {
   const names = text.split(',').map(name => name.trim().replace(/\s+/g, ' '));
   const pattern = new RegExp(String.raw`^[\p{L}\p{M}][\p{L}\p{M} .’'-]{0,39}$`, 'u');
@@ -63,7 +48,7 @@ function crewNames(text: string): string[] | null {
 function calculate(draft: ReportDraft): DemoResult {
   const thirdPartyCents = draft.thirdPartyCents!;
   const count = draft.count!;
-  const drawerCountCents = count.reduce((sum, quantity, index) => sum + quantity * denominations[index][1], 0);
+  const drawerCountCents = totalDrawerCents(count);
   const poolCents = draft.report.tipsCents + thirdPartyCents;
   const base = Math.floor(poolCents / draft.crew.length);
   const remaining = poolCents % draft.crew.length;
@@ -79,13 +64,13 @@ function prompt(draft: ReportDraft): string {
     }
     case 'third-party': return 'How much in third-party tips did you confirm for this shift? Enter a dollar amount, or 0.';
     case 'drawer': return 'Is the cash drawer at $200? Reply y or n.';
-    case 'count': return 'Enter the quantity of each bill and coin you counted. Use denomination=count, for example 100=1 20=4 5=3 1=4 .25=4. Denominations you leave out count as zero. You can use 100, 50, 20, 10, 5, 2, 1, 1c (dollar coin), .50, .25, .10, .05, or .01.';
+    case 'count': return drawerCountPrompt;
     case 'crew': return draft.crew.length
       ? `Recorded crew: ${draft.crew.join(', ')}. Reply y to confirm or enter the full corrected crew, separated by commas.`
       : 'Who actually worked this shift? Enter the front-of-house names, separated by commas.';
     case 'save': {
       const demo = calculate(draft);
-      const difference = demo.drawerCountCents - targetDrawerCents;
+      const difference = demo.drawerCountCents - drawerTargetCents;
       const drawer = difference === 0 ? 'at target' : `${money(Math.abs(difference))} ${difference < 0 ? 'short' : 'over'}`;
       return [
         `Drawer: ${money(demo.drawerCountCents)} counted · ${drawer}`,
@@ -131,7 +116,7 @@ export function advanceReportMock(draft: ReportDraft, answer: string): ReportRep
       next = { ...draft, drawerAtTarget: yes, step: 'count' };
       break;
     case 'count': {
-      const count = parseCount(input);
+      const count = parseDrawerCount(input);
       if (!count) return retry;
       next = { ...draft, count, step: 'crew' };
       break;

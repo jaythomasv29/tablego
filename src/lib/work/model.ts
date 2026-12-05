@@ -61,13 +61,13 @@ export function defaultWorkHours(): AvailabilityPolicy['businessHours'] {
     dinner: { open: '16:00', close: i === 5 ? '22:00' : [3, 4, 6].includes(i) ? '21:30' : '21:00', isOpen: true },
   }]));
 }
-export function createWorkDay(date: string, settings: WorkSettings, policy: Pick<AvailabilityPolicy, 'businessHours' | 'specialDates' | 'timezone'>): WorkDay {
+export function workShiftsForDate(date: string, policy: Pick<AvailabilityPolicy, 'businessHours' | 'specialDates'>): WorkShift[] {
   if (!validDate(date)) throw new Error('Choose a valid date');
   const weekday = new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }).toLowerCase();
   const hours = policy.businessHours[weekday], closures = policy.specialDates.filter(s => closureDate(s.date) === date);
   if (!hours) throw new Error('Work hours are missing');
-  const day: WorkDay = { date, timezone: policy.timezone, version: 0, settingsVersion: settings.version, tasks: [], shifts: [], notified: {} };
-  if (closures.some(c => !c.closureType || c.closureType === 'full')) return day;
+  if (closures.some(c => !c.closureType || c.closureType === 'full')) return [];
+  const scheduled: WorkShift[] = [];
   for (const shift of shifts) {
     const config = hours[shift];
     if (!config?.isOpen || closures.some(c => c.closureType === shift)) continue;
@@ -75,11 +75,18 @@ export function createWorkDay(date: string, settings: WorkSettings, policy: Pick
     ranges.forEach((range, index) => {
       const open = timeMinutes(range.start), close = timeMinutes(range.end);
       if (open === null || close === null || close <= open) throw new Error('Work requires valid same-day shift hours');
-      day.shifts.push({ id: `${shift}-${index}`, shift, range: index, open, close });
-      for (const task of settings.templates.filter(t => t.enabled && (t.shift === 'both' || t.shift === shift))) {
-        day.tasks.push({ id: `${shift}-${index}-${task.id}`, title: task.title, ...workTaskDetails(task), station: task.station, shift, range: index, checkpoint: task.checkpoint, due: Math.max(0, Math.min(1439, (task.checkpoint === 'closing' ? close : open) + task.offset)), assignee: task.assignee, completedAt: null, completedBy: '', note: '', source: 'recurring' });
-      }
+      scheduled.push({ id: `${shift}-${index}`, shift, range: index, open, close });
     });
+  }
+  return scheduled;
+}
+export function createWorkDay(date: string, settings: WorkSettings, policy: Pick<AvailabilityPolicy, 'businessHours' | 'specialDates' | 'timezone'>): WorkDay {
+  const scheduled = workShiftsForDate(date, policy);
+  const day: WorkDay = { date, timezone: policy.timezone, version: 0, settingsVersion: settings.version, tasks: [], shifts: scheduled, notified: {} };
+  for (const { shift, range, open, close } of scheduled) {
+    for (const task of settings.templates.filter(t => t.enabled && (t.shift === 'both' || t.shift === shift))) {
+      day.tasks.push({ id: `${shift}-${range}-${task.id}`, title: task.title, ...workTaskDetails(task), station: task.station, shift, range, checkpoint: task.checkpoint, due: Math.max(0, Math.min(1439, (task.checkpoint === 'closing' ? close : open) + task.offset)), assignee: task.assignee, completedAt: null, completedBy: '', note: '', source: 'recurring' });
+    }
   }
   if (day.tasks.length > 500) throw new Error('Too many tasks for one day; reduce recurring tasks or custom hour ranges');
   return day;

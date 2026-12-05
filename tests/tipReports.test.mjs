@@ -15,6 +15,7 @@ async function tipConversation({ today = '2026-12-04', scheduled = ['lunch', 'di
   const { runInNewContext } = await import('node:vm');
   const { default: ts } = await import('typescript');
   const model = await import('../src/lib/closing/tipReportModel.ts');
+  const drawer = await import('../src/lib/closing/cashDrawer.ts');
   const records = new Map([
     [`telegramShiftCrew/${today}`, { dinner: { names: ['Alex', 'Sam'] } }],
   ]);
@@ -24,6 +25,7 @@ async function tipConversation({ today = '2026-12-04', scheduled = ['lunch', 'di
     runTransaction: fn => fn({
       get: ref => ref.get(),
       set: (ref, value) => records.set(ref.path, value),
+      update: (ref, value) => records.set(ref.path, { ...records.get(ref.path), ...value }),
       create: (ref, value) => {
         assert.equal(records.has(ref.path), false);
         records.set(ref.path, value);
@@ -47,21 +49,23 @@ async function tipConversation({ today = '2026-12-04', scheduled = ['lunch', 'di
       tipShifts: ['lunch', 'dinner'],
     },
     './tipReportModel': model,
+    './cashDrawer': drawer,
   };
   const file = readFileSync(new URL('../src/lib/closing/telegramTips.ts', import.meta.url), 'utf8');
   const javascript = ts.transpileModule(file, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
   runInNewContext(javascript, { exports, require: name => imports[name] });
   let messageId = 0;
-  const reply = (text, parentPrompt = '', start = false) => exports.telegramTipsReply({
-    start, text, parentPrompt, actor: '123', messageId: ++messageId, sentAt: Math.floor(Date.now() / 1000),
+  const startedAt = Math.floor(Date.now() / 1000) - 60;
+  const reply = (text, parentPrompt = '', start = false, mode = 'tips') => exports.telegramTipsReply({
+    mode, start, text, parentPrompt, actor: '123', messageId: ++messageId, sentAt: startedAt + messageId,
   });
 
-  return { reply, records };
+  return { reply, records, startedAt };
 }
 
 test('staff can enter the entire tip report in Telegram', async () => {
-  const { reply, records } = await tipConversation();
+  const { reply, records, startedAt } = await tipConversation();
   let result = await reply('', '', true);
   assert.match(result.text, /2026-12-04.*Which shift/);
   result = await reply('dinner', result.text);
@@ -81,6 +85,10 @@ test('staff can enter the entire tip report in Telegram', async () => {
   assert.match(result.text, /Saved dinner/);
   const saved = records.get('tipReports/2026-12-04-dinner');
   assert.deepEqual(Array.from(saved.crew), ['Alex', 'Sam']);
+  assert.equal(saved.telegramAt, new Date((startedAt + 8) * 1000).toISOString());
+  assert.equal(saved.crewEntries.length, 2);
+  assert.ok(saved.crewEntries.every(entry => entry.source === 'telegram' &&
+    entry.addedAt === new Date((startedAt + 4) * 1000).toISOString()));
   assert.equal(saved.entryMode, 'manual');
   assert.equal(saved.tipsCents, 11935);
   assert.equal(saved.serviceChargesCents, 4405);
@@ -111,4 +119,42 @@ test('saved shifts are skipped so the next scheduled shift is suggested', async 
   assert.match((await reply('', '', true)).text, /Is this for dinner/);
   records.set('tipReports/2026-12-04-dinner', { shift: 'dinner' });
   assert.match((await reply('', '', true)).text, /All scheduled shifts are already recorded/);
+});
+
+test('closing captures tips and a denomination count in a single confirmed record', async () => {
+  const { reply, records } = await tipConversation({ scheduled: ['dinner'] });
+  let result = await reply('', '', true, 'closing');
+  assert.match(result.text, /Is this for dinner/);
+  for (const answer of ['y', 'y', '125.34', '40.00', '15.25']) result = await reply(answer, result.text, false, 'closing');
+  assert.match(result.text, /cash drawer at \$200/);
+  result = await reply('y', result.text, false, 'closing');
+  result = await reply('20=9 10=1 .25=4', result.text, false, 'closing');
+  assert.match(result.text, /\$9\.00 short/);
+  assert.equal(records.has('tipReports/2026-12-04-dinner'), false);
+  result = await reply('y', result.text, false, 'closing');
+  assert.match(result.text, /Closing report complete/);
+  const saved = records.get('tipReports/2026-12-04-dinner');
+  assert.equal(saved.tipsCents, 12534);
+  assert.equal(saved.serviceChargesCents, 4000);
+  assert.equal(saved.thirdPartyCents, 1525);
+  assert.equal(saved.closing.countedCents, 19100);
+  assert.match((await reply('dinner', '', true)).text, /already recorded/);
+  assert.match((await reply('dinner', '', true, 'closing')).text, /Closing is already recorded/);
+});
+
+test('closing can use a saved tip record without duplicating amounts or changing its crew', async () => {
+  const { reply, records } = await tipConversation({ scheduled: ['dinner'] });
+  const key = 'tipReports/2026-12-04-dinner';
+  const prior = { date: '2026-12-04', shift: 'dinner', crew: ['Taylor'], tipsCents: 1020, serviceChargesCents: 300,
+    thirdPartyCents: 250, recordedAt: '2026-12-05T04:00:00.000Z', entryMode: 'manual' };
+  records.set(key, prior);
+  let result = await reply('', '', true, 'closing');
+  result = await reply('y', result.text, false, 'closing');
+  assert.match(result.text, /Tips are already saved/);
+  assert.match(result.text, /Crew: Taylor/);
+  for (const answer of ['y', 'y', '100=2', 'y']) result = await reply(answer, result.text, false, 'closing');
+  assert.match(result.text, /Closing report complete/);
+  const { closing, ...tips } = records.get(key);
+  assert.deepEqual(tips, prior);
+  assert.equal(closing.countedCents, 20000);
 });
