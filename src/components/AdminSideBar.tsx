@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Home, Calendar, Clock, CalendarDays, Utensils, BookText,
-  MessageSquare, Mail, Flag, Settings, Users, Package, Eye, EyeOff, Printer, TrendingUp, ClipboardCheck, Layers, X,
+  MessageSquare, Mail, Flag, Settings, Users, Package, Eye, EyeOff, Printer, TrendingUp, ClipboardCheck, Layers, Banknote, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { collection, query, where, getDocs } from 'firebase/firestore';
@@ -40,6 +40,7 @@ const NAV_GROUPS = [
   ] },
   { label: 'Restaurant Operations', items: [
     { id: 'work', href: '/admin/work', label: 'Work', icon: ClipboardCheck },
+    { id: 'tip-reports', href: '/admin/tip-reports', label: 'Tip Reports', icon: Banknote },
     { id: 'team', href: '/admin/team', label: 'Team View', icon: Users },
     { id: 'inventory', href: '/admin/inventory/manage', label: 'Inventory', icon: Package },
     { id: 'hours', href: '/admin/hours', label: 'Hours', icon: Clock },

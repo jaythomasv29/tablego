@@ -15,21 +15,21 @@ type ReportMessage = {
   text?: string;
 };
 
-export function reportInput(update: unknown, chatId: string) {
+export function reportInput(update: unknown, chatId: string, commandName: 'report' | 'tips' = 'report', heading = reportHeading) {
   const message = (update as { message?: ReportMessage } | null)?.message;
   if (!message?.chat || !['group', 'supergroup'].includes(message.chat.type || '') ||
       String(message.chat.id) !== chatId || !message.from || message.from.is_bot ||
       !Number.isSafeInteger(message.from.id) || !Number.isSafeInteger(message.message_id) ||
       !Number.isSafeInteger(message.date) || typeof message.text !== 'string') return null;
   const text = message.text.trim();
-  const command = /^\/report(?:@thaiphoon_restaurant_bot)?(?:\s+(.*))?$/i.exec(text);
+  const command = new RegExp(String.raw`^/${commandName}(?:@thaiphoon_restaurant_bot)?(?:\s+(.*))?$`, 'i').exec(text);
   const reply = message.reply_to_message;
   const addressedReply = reply?.from?.is_bot === true && reply.from.username?.toLowerCase() === 'thaiphoon_restaurant_bot' &&
-    typeof reply.text === 'string' && reply.text.startsWith(reportHeading + '\n');
+    typeof reply.text === 'string' && reply.text.startsWith(heading + '\n');
   if (!command && !addressedReply) return null;
   return { start: Boolean(command), text: command ? command[1] || '' : text,
     actor: String(message.from.id), messageId: message.message_id!, sentAt: message.date!,
-    parentPrompt: addressedReply ? reply.text!.slice(reportHeading.length + 1) : '' };
+    parentPrompt: addressedReply ? reply.text!.slice(heading.length + 1) : '' };
 }
 
 type ReportInput = NonNullable<ReturnType<typeof reportInput>>;

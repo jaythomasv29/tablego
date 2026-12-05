@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { privateJson } from '@/lib/reservations/http';
 import { telegramCaptureMode } from '@/lib/notify/telegram';
 import { reportHeading, reportInput, telegramReportReply } from '@/lib/closing/telegramReport';
+import { telegramTipsReply, tipsHeading } from '@/lib/closing/telegramTips';
 import { escapeHtml } from '@/lib/formatting/html';
 import { staffCommand, staffCommandReply } from '@/lib/notify/staffCommands';
 
@@ -21,16 +22,19 @@ export async function POST(request: Request) {
   let update: unknown;
   try { update = await request.json(); } catch { return privateJson({ ok: false }, 400); }
   const command = staffCommand(update, chatId);
-  const report = command ? null : reportInput(update, chatId);
-  if (!command && !report) return privateJson({ ok: true });
+  const tips = command ? null : reportInput(update, chatId, 'tips', tipsHeading);
+  const report = command || tips ? null : reportInput(update, chatId);
+  if (!command && !report && !tips) return privateJson({ ok: true });
 
   try {
-    if (report) {
-      const reply = await telegramReportReply(report);
+    const closing = tips || report;
+    if (closing) {
+      const reply = tips ? await telegramTipsReply(closing) : await telegramReportReply(closing);
+      const heading = tips ? tipsHeading : reportHeading;
       if (!reply) return privateJson({ ok: true });
       return privateJson({ method: 'sendMessage', chat_id: chatId,
-        text: `<b>${reportHeading}</b>\n${escapeHtml(reply.text)}`, parse_mode: 'HTML', protect_content: true,
-        reply_parameters: { message_id: report.messageId, allow_sending_without_reply: true },
+        text: `<b>${heading}</b>\n${escapeHtml(reply.text)}`, parse_mode: 'HTML', protect_content: true,
+        reply_parameters: { message_id: closing.messageId, allow_sending_without_reply: true },
         ...(reply.prompt ? { reply_markup: { force_reply: true, selective: true } } : {}),
       });
     }
