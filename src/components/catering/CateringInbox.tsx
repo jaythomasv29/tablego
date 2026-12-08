@@ -4,6 +4,7 @@ import { CalendarDays, ChevronRight, Inbox, RefreshCw, Search, Users, Clock3 } f
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { sidebarCountsChanged } from '@/lib/admin/sidebarCounts';
 import { formatDateForDisplay, formatBusinessTimestamp } from '@/utils/dateUtils';
 import { cateringFollowUpDue, closedCatering, filterCatering, type CateringFilter, type CateringLead } from '@/lib/catering/admin';
 import PhoneNumber from '@/components/PhoneNumber';
@@ -55,6 +56,7 @@ export default function CateringInbox() {
           const closed = new Set(ids);
           setData(current => current ? { ...current, leads: current.leads.map(lead => closed.has(lead.id) ? { ...lead, status: 'completed', followUpDate: '' } : lead) } : current);
           setFilter('active'); setSearch(''); setDueOnly(false); setNotice(`${ids.length} ${ids.length === 1 ? 'inquiry marked' : 'inquiries marked'} Completed. You can find them in Closed.`); void refresh();
+          window.dispatchEvent(new Event(sidebarCountsChanged));
         }} />
       </div>
     </header>
@@ -81,6 +83,9 @@ export default function CateringInbox() {
           </div><Button variant="outline" className="shrink-0 gap-2 self-start sm:self-center" onClick={() => setSelected(lead)} aria-label={`Review inquiry from ${lead.name}`}>Review inquiry<ChevronRight aria-hidden="true" className="h-4 w-4" /></Button></div>
         </li>)}</ul>}
     </>}
-    {selected && timezone && <CateringDetails key={selected.id} id={selected.id} timezone={timezone} onClose={() => setSelected(null)} onSaved={lead => setData(current => current ? { ...current, leads: current.leads.map(item => item.id === lead.id ? lead : item) } : current)} />}
+    {selected && timezone && <CateringDetails key={selected.id} id={selected.id} timezone={timezone} onClose={() => setSelected(null)} onSaved={lead => {
+      setData(current => current ? { ...current, leads: current.leads.map(item => item.id === lead.id ? lead : item) } : current);
+      window.dispatchEvent(new Event(sidebarCountsChanged));
+    }} />}
   </main>;
 }

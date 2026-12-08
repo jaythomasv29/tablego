@@ -55,6 +55,22 @@ body:has([data-admin-console]) [data-slot='sidebar-menu-button'][data-active='tr
 body:has([data-admin-console]) [data-slot='sidebar-group-label'] { margin:12px 0 4px; color:var(--admin-quiet); font-size:10px; letter-spacing:.09em; text-transform:uppercase; }
 body:has([data-admin-console]) [data-slot='sidebar-menu-action'] { width:44px; height:44px; top:0; right:0; }
 body:has([data-admin-console]) [data-slot='sidebar-menu-badge'] { top:12px; }
+body:has([data-admin-console]) [data-slot='sidebar-menu-badge'][data-service-count] {
+  top:50%;
+  right:.5rem;
+  transform:translateY(-50%);
+  width:max-content;
+  min-width:1.5rem;
+  height:auto;
+  aspect-ratio:1;
+  padding:0 .25rem;
+  border-radius:50%;
+  background:#b91c1c;
+  color:#fff;
+  font-size:.6875rem;
+  font-weight:600;
+  line-height:1;
+}
 body:has([data-admin-console]) [data-mobile='true'][data-slot='sidebar'] { width:min(340px,calc(100vw - 32px)); max-width:none; }
 body:has([data-admin-console]) [data-slot='sheet-overlay'] { background:#0009; }
 .admin-console :is(button,a,input,select,summary):focus-visible { outline:2px solid var(--ring); outline-offset:3px; }

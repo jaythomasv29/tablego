@@ -8,13 +8,16 @@ export type CateringStatus = keyof typeof cateringStatusLabels;
 export type CateringFilter = 'active' | 'pending' | 'confirmed' | 'closed' | 'all';
 const text = (value: unknown, limit = 2000) => typeof value === 'string' ? value.slice(0, limit) : '';
 export function closedCatering(status: CateringStatus) { return status === 'completed' || status === 'declined'; }
+export function cateringStatus(record: { status?: unknown; workflowStage?: unknown }): CateringStatus {
+  const stage = record.workflowStage || record.status || 'pending';
+  const status: CateringStatus = typeof stage === 'string' && ['pending', 'contacted', 'confirmed', 'completed', 'declined'].includes(stage) ? stage as CateringStatus : 'needs-review';
+  // Older admin clients only know pending/completed. Honor their completion action.
+  return record.status === 'completed' && !closedCatering(status) ? 'completed' : status;
+}
 export function cateringLead(id: string, record: Record<string, unknown>, timezone: string) {
   let date = '';
   try { date = getLocalDateString(record.date, timezone); } catch { /* Preserve an inquiry with invalid legacy details for staff review. */ }
-  const stage = record.workflowStage || record.status || 'pending';
-  let status: CateringStatus = typeof stage === 'string' && ['pending', 'contacted', 'confirmed', 'completed', 'declined'].includes(stage) ? stage as CateringStatus : 'needs-review';
-  // Older admin clients only know pending/completed. Honor their completion action.
-  if (record.status === 'completed' && !closedCatering(status)) status = 'completed';
+  const status = cateringStatus(record);
   // Older inquiries stored plain names or { id, name }; current ones store catalog details and guest choices.
   const menuSelections = Array.isArray(record.selectedDishes) ? record.selectedDishes.slice(0, 30).flatMap(dish => {
     const item = dish && typeof dish === 'object' && !Array.isArray(dish) ? dish as Record<string, unknown> : {};

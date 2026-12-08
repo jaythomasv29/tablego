@@ -10,6 +10,7 @@ import {
 import { useEffect, useState } from 'react';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/firebase';
+import { sidebarCountsChanged, type SidebarCounts } from '@/lib/admin/sidebarCounts';
 import {
   useSidebar,
   Sidebar,
@@ -34,6 +35,7 @@ const NAV_GROUPS = [
   { label: 'Today', items: [{ id: 'dashboard', href: '/admin/home', label: 'Today', icon: Home }] },
   { label: 'Guests & Reservations', items: [
     { id: 'reservations', href: '/admin/reservation', label: 'Reservations', icon: CalendarDays },
+    { id: 'cater', href: '/admin/cater', label: 'Catering', icon: Utensils },
     { id: 'guests', href: '/admin/guests', label: 'Guests', icon: Users },
     { id: 'follow-ups', href: '/admin/follow-ups', label: 'Visit follow-ups', icon: MessageSquare },
     { id: 'no-shows', href: '/admin/no-shows', label: 'No-show history', icon: Flag },
@@ -45,7 +47,6 @@ const NAV_GROUPS = [
     { id: 'inventory', href: '/admin/inventory/manage', label: 'Inventory', icon: Package },
     { id: 'hours', href: '/admin/hours', label: 'Hours', icon: Clock },
     { id: 'special-dates', href: '/admin/special-dates', label: 'Business Holidays', icon: Calendar },
-    { id: 'cater', href: '/admin/cater', label: 'Catering', icon: Utensils },
     { id: 'labeling', href: '/admin/labeling', label: 'Food Labels', icon: Printer },
     { id: 'menu', href: '/admin/menu', label: 'Restaurant Menu', icon: BookText },
   ] },
@@ -66,6 +67,7 @@ export default function AdminSidebar() {
   const { isMobile, setOpenMobile } = useSidebar();
   const [unreadCount, setUnreadCount] = useState(0);
   const [emailCount, setEmailCount] = useState<number | null>(null);
+  const [counts, setCounts] = useState<SidebarCounts | null>(null);
   const [hiddenLinks, setHiddenLinks] = useState<string[]>(DEFAULT_HIDDEN);
 
   useEffect(() => {
@@ -97,6 +99,37 @@ export default function AdminSidebar() {
   };
 
   useEffect(() => {
+    let request: AbortController | undefined;
+    async function refreshCounts() {
+      if (document.visibilityState === 'hidden') return;
+      request?.abort();
+      const current = new AbortController();
+      request = current;
+      try {
+        const response = await fetch('/api/staff/sidebar-counts', { signal: current.signal });
+        if (response.ok) {
+          const totals: SidebarCounts = await response.json();
+          if (!current.signal.aborted) setCounts(totals);
+        } else if (response.status === 401 && !current.signal.aborted) {
+          setCounts(null);
+        }
+      } catch { /* Keep the last verified counts through a temporary connection failure. */ }
+    }
+    void refreshCounts();
+    const timer = window.setInterval(refreshCounts, 60_000);
+    document.addEventListener('visibilitychange', refreshCounts);
+    window.addEventListener('focus', refreshCounts);
+    window.addEventListener(sidebarCountsChanged, refreshCounts);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshCounts);
+      window.removeEventListener('focus', refreshCounts);
+      window.removeEventListener(sidebarCountsChanged, refreshCounts);
+    };
+  }, []);
+
+  useEffect(() => {
     const fetchUnreadCount = async () => {
       try {
         const q = query(collection(db, 'messages'), where('status', '==', 'unread'));
@@ -126,6 +159,10 @@ export default function AdminSidebar() {
                   const isActive = pathname === href || id === 'inventory' && pathname.startsWith('/admin/inventory');
                   const isHideable = HIDEABLE.includes(id);
                   const isHidden = hiddenLinks.includes(id);
+                  const serviceCount = id === 'reservations' ? counts?.reservationsToday : id === 'cater' ? counts?.activeCatering : undefined;
+                  const description = serviceCount === undefined ? undefined : id === 'reservations'
+                    ? `${serviceCount} ${serviceCount === 1 ? 'reservation' : 'reservations'} today`
+                    : `${serviceCount} active ${serviceCount === 1 ? 'inquiry' : 'inquiries'}`;
                   const badge = id === 'mailing' && emailCount !== null ? emailCount : id === 'messages' && unreadCount > 0 ? unreadCount : undefined;
 
                   return (
@@ -143,15 +180,22 @@ export default function AdminSidebar() {
                         <SidebarMenuButton
                           asChild
                           isActive={isActive}
-                          tooltip={label}
+                          tooltip={description ? `${label} · ${description}` : label}
                         >
-                          <Link href={href} aria-current={isActive ? 'page' : undefined} onClick={() => { if (isMobile) setOpenMobile(false); }}>
+                          <Link href={href} aria-current={isActive ? 'page' : undefined} title={description}
+                            aria-label={description ? `${label}, ${description}` : undefined}
+                            onClick={() => { if (isMobile) setOpenMobile(false); }}>
                             <Icon aria-hidden="true" />
-                            <span>{label}</span>
+                            <span className={serviceCount === undefined ? undefined : 'mr-8'}>{label}</span>
                           </Link>
                         </SidebarMenuButton>
                       )}
 
+                      {serviceCount !== undefined && (
+                        <SidebarMenuBadge aria-hidden="true" data-service-count="">
+                          {serviceCount}
+                        </SidebarMenuBadge>
+                      )}
                       {badge !== undefined && (
                         <SidebarMenuBadge title={id === 'mailing' ? `${badge} unique email contacts` : undefined}>{badge}</SidebarMenuBadge>
                       )}

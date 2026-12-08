@@ -6,12 +6,14 @@ import { test } from 'node:test';
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import ts from 'typescript';
+import * as sidebarCounts from '../src/lib/admin/sidebarCounts.ts';
 import * as catering from '../src/lib/catering/admin.ts';
 import * as dates from '../src/utils/dateUtils.ts';
 import * as menuCatalog from '../src/lib/menu/catalog.ts';
 const wrap = tag => ({ children, ...props }) => React.createElement(tag, props, children);
 const lead = catering.cateringLead('synthetic', { name: 'Synthetic Catering', email: 'catering@example.invalid', phone: '+16505550100', date: '2026-11-15', partySize: '35', budget: '$1500', address: 'Test Hall', specialRequests: 'Guest original request', selectedDishes: ['Pad Thai'], followUpDate: '2026-10-12', status: 'pending' }, 'America/Los_Angeles');
 const imports = {
+  '@/lib/admin/sidebarCounts': sidebarCounts,
   '@/components/ui/button': { Button: wrap('button') }, '@/components/ui/input': { Input: wrap('input') }, '@/components/ui/textarea': { Textarea: wrap('textarea') }, '@/components/ui/label': { Label: wrap('label') },
   '@/components/ui/dialog': { Dialog: ({ children, ...props }) => React.createElement('dialog', props, children), DialogContent: wrap('section'), DialogTitle: wrap('h1'), DialogDescription: wrap('p') },
   '@/components/PhoneNumber': { default: ({ phone }) => React.createElement('span', {}, phone) }, '@/contexts/TimezoneContext': { useTimezone: () => ({ restaurant: { name: 'Test Restaurant' } }) },
