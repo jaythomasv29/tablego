@@ -60,6 +60,7 @@ Key admin pages:
 | `GET/POST /api/reservations/{id}` | Token-authorized details, acknowledgement, cancellation and rescheduling |
 | `POST /api/reservations/{id}/recover` | Rotate access after verifying the booking phone |
 | `POST /api/staff/reservations/{id}` | Staff lifecycle transitions |
+| `GET/POST /api/reports/weekly?week=&preview=html\|pdf` | Weekly reservation statement + TableGo fee (Vercel cron Sun 10 PM PT; staff preview/manual send; once per week via `weeklyStatements/{weekStart}`) |
 | `GET /api/availability/settings?date=` | Return raw businessHours + cutoff (used by ai-chat-widget) |
 
 ### Firestore schema
