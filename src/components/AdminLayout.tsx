@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { InventoryQuickStatus } from './inventory/InventoryQuickReviewProvider';
 import AdminSideBar from './AdminSideBar';
+import AdminEdgeGlow from './AdminEdgeGlow';
 import { RefreshCw, Sun, Moon, Home, CalendarDays, ClipboardCheck, Package, Menu, Layers } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -148,7 +149,7 @@ function AdminShell({ children }: AdminLayoutProps) {
         </div>
         <AdminQuickNav />
       </SidebarInset>
-    </SidebarProvider></AdminShellContext.Provider>
+    </SidebarProvider><AdminEdgeGlow appearance={appearance} /></AdminShellContext.Provider>
   );
 }
 
