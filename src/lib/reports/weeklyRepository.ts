@@ -1,4 +1,5 @@
 import 'server-only';
+import { randomUUID } from 'node:crypto';
 import { getServerDatabase } from '../serverFirebase';
 import { createEmailTransport } from '../notificationTransport';
 import { businessTimezone } from '../reservations/policy';
@@ -44,15 +45,25 @@ export async function prepareWeeklyStatement(week?: string | null, now = new Dat
   };
 }
 
-/** Sends once per week: a `weeklyStatements/{weekStart}` record blocks duplicate cron or manual sends. */
+const CLAIM_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Sends once per week. A transaction claims `weeklyStatements/{weekStart}` before sending, so
+ * concurrent cron runs (e.g. two Vercel projects deploying the same repo) cannot both send.
+ */
 export async function sendWeeklyStatement(prepared: PreparedStatement, options: { resend?: boolean } = {}) {
   const { statement } = prepared;
-  const ref = getServerDatabase().doc(`weeklyStatements/${statement.weekStart}`);
-  const existing = await ref.get();
-  if (existing.exists && existing.data()?.state === 'sent' && !options.resend) {
-    return { sent: false, reason: 'already-sent', statementNumber: statement.statementNumber, sentAt: existing.data()?.sentAt?.toDate?.()?.toISOString() };
-  }
-  await ref.set({ state: 'sending', statementNumber: statement.statementNumber, weekStart: statement.weekStart, weekEnd: statement.weekEnd, startedAt: new Date() }, { merge: true });
+  const db = getServerDatabase(), ref = db.doc(`weeklyStatements/${statement.weekStart}`);
+  const claimId = randomUUID(), now = new Date();
+  const blocked = await db.runTransaction(async tx => {
+    const existing = (await tx.get(ref)).data();
+    if (existing?.state === 'sent' && !options.resend) return { reason: 'already-sent', sentAt: existing.sentAt?.toDate?.()?.toISOString() };
+    const startedAt: Date | undefined = existing?.startedAt?.toDate?.();
+    if (existing?.state === 'sending' && startedAt && now.getTime() - startedAt.getTime() < CLAIM_TTL_MS) return { reason: 'in-progress' };
+    tx.set(ref, { state: 'sending', claimId, statementNumber: statement.statementNumber, weekStart: statement.weekStart, weekEnd: statement.weekEnd, startedAt: now }, { merge: true });
+    return null;
+  });
+  if (blocked) return { sent: false, statementNumber: statement.statementNumber, ...blocked };
   try {
     const result = await transport.sendMail({
       from: `"TableGo Statements" <${process.env.EMAIL_USER}>`, to: prepared.recipient,
