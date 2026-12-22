@@ -1,6 +1,8 @@
 import 'server-only';
 import { getServerDatabase } from '../serverFirebase';
 import { escapeHtml } from '../formatting/html';
+import { savedWeeklySchedule } from '../schedule/repository';
+import type { ScheduleDay } from '../schedule/model';
 
 type Shift = 'lunch' | 'dinner';
 export type CrewUpdate = { shift: Shift; names: string[] | 'scheduled'; messageId: number; date: Date };
@@ -37,7 +39,11 @@ export function parseCrewUpdate(value: string, messageId: unknown, sentAt: unkno
 
 export async function staffCrewReply(date: string, update?: CrewUpdate): Promise<string> {
   const weekday = new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
-  const scheduled = scheduledCrew(weekday.slice(0, 3).toLowerCase());
+  const dayKey = weekday.slice(0, 3).toLowerCase() as ScheduleDay;
+  const saved = await savedWeeklySchedule();
+  const planned = saved?.week[dayKey];
+  const scheduled = saved && planned ?
+    { lunch: planned.lunch ?? [], dinner: planned.dinner ?? [], updated: saved.updatedAt.slice(0, 10) } : scheduledCrew(dayKey);
   const db = getServerDatabase();
   const day = db.doc(`telegramShiftCrew/${date}`);
   if (update) {

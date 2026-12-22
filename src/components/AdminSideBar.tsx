@@ -4,7 +4,7 @@ import { useTimezone } from '@/contexts/TimezoneContext';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Home, Calendar, Clock, CalendarDays, Utensils, BookText,
+  Home, Calendar, Clock, CalendarDays, CalendarRange, Utensils, BookText,
   MessageSquare, Mail, Flag, Settings, Users, Package, Eye, EyeOff, Printer, TrendingUp, ClipboardCheck, Layers, Banknote, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -42,6 +42,7 @@ const NAV_GROUPS = [
   ] },
   { label: 'Restaurant Operations', items: [
     { id: 'work', href: '/admin/work', label: 'Work', icon: ClipboardCheck },
+    { id: 'schedule', href: '/admin/schedule', label: 'Schedule', icon: CalendarRange },
     { id: 'tip-reports', href: '/admin/tip-reports', label: 'Tip Reports', icon: Banknote },
     { id: 'team', href: '/admin/team', label: 'Team View', icon: Users },
     { id: 'inventory', href: '/admin/inventory/manage', label: 'Inventory', icon: Package },
