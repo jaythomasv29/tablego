@@ -9,6 +9,9 @@ import * as policy from '../src/lib/campaigns/policy.ts';
 import { renderCampaign } from '../src/lib/campaigns/render.ts';
 import * as tokens from '../src/lib/reservations/managementToken.ts';
 import { restaurantIdentity, defaultRestaurant } from '../src/lib/restaurant/config.ts';
+
+// The recommended campaign changes after its Dec 12, 2026 offer ends; tests pin the offer season.
+const OFFER_SEASON = new Date('2026-10-14T18:30:00Z');
 process.env.ADMIN_SESSION_SECRET = 'synthetic-campaign-test-secret-not-for-production';
 process.env.NEXT_PUBLIC_BASE_URL = 'https://test.example.invalid';
 function harness(options = {}) {
@@ -36,11 +39,11 @@ function harness(options = {}) {
   function load(path) { const file = new URL(path, import.meta.url), require = createRequire(file), module = { exports: {} }; runInNewContext(ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module, exports: module.exports, require: name => imports[name] || require(name), process, Date: Clock, URL, Buffer }); return module.exports; }
   const api = load('../src/lib/campaigns/repository.ts'), webhook = load('../src/lib/campaigns/webhook.ts');
   const campaign = id => records.get(`emailCampaigns/${id}`), recipient = () => records.get('campaignRecipients/test-contact-id');
-  async function create() { const id = await api.saveCampaign(policy.recommendedCampaign()); await api.changeCampaign(id, campaign(id).version, 'launch'); return id; }
+  async function create() { const id = await api.saveCampaign(policy.recommendedCampaign(OFFER_SEASON)); await api.changeCampaign(id, campaign(id).version, 'launch'); return id; }
   return { api, webhook, records, sent, campaign, recipient, create, advance: value => { now += value; } };
 }
 test('campaign validation enforces useful cadence, bounded copy, and safe destinations', () => {
-  const draft = policy.recommendedCampaign(); assert.deepEqual(policy.campaignInput(draft).touchpoints.map(p => p.day), [0, 7, 21]);
+  const draft = policy.recommendedCampaign(OFFER_SEASON); assert.deepEqual(policy.campaignInput(draft).touchpoints.map(p => p.day), [0, 7, 21]);
   for (const change of [{ day: 0 }, { day: 6 }, { day: 91 }, { path: 'https://evil.invalid' }, { subject: 'Hello\r\nBcc:other' }, { expiresOn: '2026-02-30' }]) { const bad = structuredClone(draft); Object.assign(bad.touchpoints[1], change); assert.throws(() => policy.campaignInput(bad)); }
 });
 test('business dates remain stable across viewer timezones and DST', () => {
@@ -50,7 +53,7 @@ test('business dates remain stable across viewer timezones and DST', () => {
 test('launch fixes recipient server-side, records owner authorization, and blocks concurrent test campaigns', async () => {
   const h = harness(), id = await h.create(); assert.equal(h.campaign(id).recipient, policy.TEST_RECIPIENT); assert.equal(h.recipient().authorization, 'owner-requested-single-recipient-test');
   assert.equal(h.records.has('mailingContacts/test-contact-id'), false);
-  const other = await h.api.saveCampaign({ ...policy.recommendedCampaign(), recipient: 'someone@example.invalid' });
+  const other = await h.api.saveCampaign({ ...policy.recommendedCampaign(OFFER_SEASON), recipient: 'someone@example.invalid' });
   assert.equal(h.campaign(other).recipient, policy.TEST_RECIPIENT);
   await assert.rejects(h.api.changeCampaign(other, 1, 'launch'), error => error.status === 409);
   h.campaign(other).recipient = 'someone@example.invalid'; await assert.rejects(h.api.changeCampaign(other, 1, 'launch'));
@@ -98,7 +101,7 @@ test('completion of an old cancelled send does not release a newer campaign reci
   const id = await h.create(); await h.api.deliverCampaign(id, true); assert.equal(h.campaign(id).status, 'cancelled'); assert.equal(h.recipient().activeCampaignId, newer);
 });
 test('campaign email is escaped, mobile friendly, and includes sender identity plus opt-out', () => {
-  const p = { ...policy.recommendedCampaign().touchpoints[0], heading: '<script>unsafe</script>' };
+  const p = { ...policy.recommendedCampaign(OFFER_SEASON).touchpoints[0], heading: '<script>unsafe</script>' };
   const result = renderCampaign(p, defaultRestaurant, policy.TEST_RECIPIENT, 'https://test.invalid/mailing/#token=private', 'https://test.invalid');
   assert.ok(!result.html.includes('<script>')); assert.match(result.html, /&lt;script&gt;/); assert.match(result.html, /max-width:560px/); assert.match(result.text, /543 Emerson St/); assert.match(result.text, /Unsubscribe/); assert.match(result.text, /excludes takeout/i);
 });
@@ -126,7 +129,7 @@ test('recommended drafts retire the lunch offer after its restaurant-local expir
   const next = policy.recommendedCampaign(new Date('2026-12-13T08:00:00Z')); assert.ok(!JSON.stringify(next).includes('10%')); assert.equal(next.touchpoints[0].day, 0); assert.deepEqual(next.touchpoints.map(p => p.day), [0, 7, 21]);
 });
 test('daily sends honor the documented UTC window, while the explicit launch can send immediately', () => {
-  const c = { ...policy.recommendedCampaign(), recipient: policy.TEST_RECIPIENT, status: 'running', timezone: 'America/Los_Angeles', messages: [{ state: 'pending', dueOn: '2026-10-14' }] };
+  const c = { ...policy.recommendedCampaign(OFFER_SEASON), recipient: policy.TEST_RECIPIENT, status: 'running', timezone: 'America/Los_Angeles', messages: [{ state: 'pending', dueOn: '2026-10-14' }] };
   assert.equal(policy.dueTouchpoint(c, new Date('2026-10-14T23:00:00Z')), -1); assert.equal(policy.dueTouchpoint(c, new Date('2026-10-14T18:30:00Z')), 0); assert.equal(policy.dueTouchpoint(c, new Date('2026-10-14T23:00:00Z'), true), 0);
 });
 test('repeated unsubscribe is idempotent and still invalidates a fresh pending confirmation', async () => {
